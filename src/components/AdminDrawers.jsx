@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   fetchProtectedMediaBlobUrl,
   getAdminMedia,
@@ -17,19 +17,292 @@ const HIDDEN_DETAIL_KEYS = new Set([
   'rawStatus',
   'rawMediaRole',
   'rawRole',
+  'rawRoleDesignation',
+  'rawSpecialty',
 ]);
 
 const KYC_DOC_FIELDS = [
-  ['panDocumentUrl', 'PAN Document'],
-  ['gstDocumentUrl', 'GST Certificate'],
-  ['entityDeedDocumentUrl', 'Entity Deed / MOA'],
-  ['shopActDocumentUrl', 'Shop Act License'],
-  ['tradeLicenseDocumentUrl', 'Trade License'],
-  ['bankProofDocumentUrl', 'Bank Proof'],
-  ['kycIdFrontUrl', 'KYC ID Front'],
-  ['kycIdBackUrl', 'KYC ID Back'],
-  ['ownerSelfieUrl', 'Owner Selfie'],
+  ['pan_doc', 'panDocumentUrl', 'PAN Document'],
+  ['gst_doc', 'gstDocumentUrl', 'GST Certificate'],
+  ['entity_deed_doc', 'entityDeedDocumentUrl', 'Entity Deed / MOA'],
+  ['shop_act_doc', 'shopActDocumentUrl', 'Shop Act License'],
+  ['trade_license_doc', 'tradeLicenseDocumentUrl', 'Trade License'],
+  ['bank_proof_doc', 'bankProofDocumentUrl', 'Bank Proof'],
+  ['kyc_id_front', 'kycIdFrontUrl', 'KYC ID Front'],
+  ['kyc_id_back', 'kycIdBackUrl', 'KYC ID Back'],
+  ['owner_selfie', 'ownerSelfieUrl', 'Owner Selfie'],
 ];
+
+const KYC_DOC_BY_FIELD = new Map(
+  KYC_DOC_FIELDS.map(([canonicalKey, fieldKey, label]) => [
+    fieldKey.replace(/[^a-z0-9]/gi, '').toLowerCase(),
+    { canonicalKey, label },
+  ]),
+);
+
+const DOCUMENT_KEY_ALIASES = new Map([
+  ...KYC_DOC_FIELDS.flatMap(([canonicalKey, fieldKey]) => [
+    [canonicalKey.toLowerCase(), canonicalKey],
+    [fieldKey.toLowerCase(), canonicalKey],
+    [fieldKey.replace(/[^a-z0-9]/gi, '').toLowerCase(), canonicalKey],
+  ]),
+  ['profile-cover', 'studio_cover'],
+  ['cover', 'studio_cover'],
+  ['imageasset', 'studio_cover'],
+  ['studio_cover', 'studio_cover'],
+  ['storefront', 'studio_storefront'],
+  ['storefrontphotourl', 'studio_storefront'],
+  ['studio_storefront', 'studio_storefront'],
+]);
+
+function normalizeDocumentKey(rawKey) {
+  const value = String(rawKey || '').trim();
+  if (!value) return '';
+  if (value.startsWith('slider:')) return value;
+  const direct = DOCUMENT_KEY_ALIASES.get(value.toLowerCase());
+  if (direct) return direct;
+  const compact = DOCUMENT_KEY_ALIASES.get(value.replace(/[^a-z0-9]/gi, '').toLowerCase());
+  return compact || value;
+}
+
+const DOCUMENT_DECLINE_REASONS = [
+  ['unreadable', 'Blurry or unreadable'],
+  ['expired', 'Expired document'],
+  ['mismatch', 'Details do not match the application'],
+  ['incomplete', 'Missing pages or information'],
+  ['invalid', 'Invalid or unsupported document'],
+  ['other', 'Other'],
+];
+
+function normalizeDocumentStatus(value) {
+  const status = String(value || '').trim().toLowerCase().replaceAll(' ', '_');
+  if (['approved', 'verified', 'accepted'].includes(status)) return 'approved';
+  if (['declined', 'rejected', 're_upload_requested', 'resubmit'].includes(status)) return 'declined';
+  return '';
+}
+
+function getSavedDocumentDecision(document, ...records) {
+  const directStatus = normalizeDocumentStatus(
+    document.reviewStatus || document.review_status || document.decision || document.approvalStatus,
+  );
+  if (directStatus) {
+    return {
+      status: directStatus,
+      reasonCode: document.reasonCode || document.declineReasonCode || '',
+      note: document.reviewNote || document.declineNote || document.reason || '',
+    };
+  }
+
+  const canonicalKey = normalizeDocumentKey(document.key);
+  const candidateKeys = [document.key, canonicalKey, document.id, document.url].filter(Boolean);
+
+  for (const record of records.filter(Boolean)) {
+    const saved = record.documentReviews || record.documentReview || record.documentDecisions || {};
+    let entry = null;
+    if (Array.isArray(saved)) {
+      entry = saved.find((item) => item && candidateKeys.includes(normalizeDocumentKey(item.key || item.documentKey || item.documentId)) || item?.url === document.url);
+    } else {
+      for (const candidate of candidateKeys) {
+        if (saved[candidate]) {
+          entry = saved[candidate];
+          break;
+        }
+      }
+      if (!entry) {
+        const matchedKey = Object.keys(saved).find((k) => normalizeDocumentKey(k) === canonicalKey);
+        if (matchedKey) entry = saved[matchedKey];
+      }
+    }
+    const status = normalizeDocumentStatus(entry?.status || entry?.decision || entry);
+    if (status) {
+      return {
+        status,
+        reasonCode: entry?.reasonCode || entry?.declineReasonCode || '',
+        note: entry?.note || entry?.reviewNote || '',
+      };
+    }
+  }
+  return null;
+}
+
+function getVersionHistory(document, ...records) {
+  if (Array.isArray(document.versionHistory)) return document.versionHistory;
+  if (Array.isArray(document.versions)) return document.versions;
+  if (Array.isArray(document.previousVersions)) return document.previousVersions;
+  const canonicalKey = normalizeDocumentKey(document.key);
+  const candidateKeys = [document.key, canonicalKey, document.id, document.url].filter(Boolean);
+
+  for (const record of records.filter(Boolean)) {
+    const history = record.documentVersionHistory || record.documentVersions || {};
+    if (Array.isArray(history)) {
+      const found = history.find((item) => item && candidateKeys.includes(normalizeDocumentKey(item.key || item.documentKey || item.documentId)));
+      if (Array.isArray(found?.versions)) return found.versions;
+      continue;
+    }
+    for (const candidate of candidateKeys) {
+      if (Array.isArray(history[candidate])) return history[candidate];
+    }
+    const matchedKey = Object.keys(history).find((k) => normalizeDocumentKey(k) === canonicalKey);
+    if (matchedKey && Array.isArray(history[matchedKey])) {
+      return history[matchedKey];
+    }
+  }
+  return [];
+}
+
+function collectKycDocuments(records) {
+  const attachments = [];
+  const seenKeys = new Set();
+  const attachmentFieldPattern = /(document|certificate|license|proof|kyc|selfie|pan|gst|deed|moa).*(url|uri|path|file)$/i;
+
+  records.filter(Boolean).forEach((record) => {
+    Object.entries(record).forEach(([key, value]) => {
+      const normalizedKey = key.replace(/[^a-z0-9]/gi, '').toLowerCase();
+      const meta = KYC_DOC_BY_FIELD.get(normalizedKey);
+      const isAttachmentField = Boolean(meta) || attachmentFieldPattern.test(key);
+      if (!isAttachmentField || typeof value !== 'string' || !value.trim()) return;
+      if (!/^(https?:\/\/|data:|\/)/i.test(value) && !/\.(pdf|png|jpe?g|webp)(?:[?#]|$)/i.test(value)) return;
+      const canonicalKey = meta ? meta.canonicalKey : normalizeDocumentKey(key);
+      if (seenKeys.has(canonicalKey)) return;
+      seenKeys.add(canonicalKey);
+      attachments.push({
+        key: canonicalKey,
+        fieldKey: key,
+        label: meta ? meta.label : formatSubmittedLabel(key.replace(/(url|uri|path|file)$/i, '')),
+        url: value,
+      });
+    });
+
+    ['documents', 'kycDocuments', 'businessDocuments', 'attachments'].forEach((containerKey) => {
+      const documents = record[containerKey];
+      const rows = Array.isArray(documents) ? documents : documents && typeof documents === 'object' ? Object.values(documents) : [];
+      rows.forEach((document, index) => {
+        if (typeof document === 'string') {
+          const fallbackKey = `${containerKey}-${index}`;
+          if (!seenKeys.has(fallbackKey)) {
+            seenKeys.add(fallbackKey);
+            attachments.push({ key: fallbackKey, label: formatSubmittedLabel(containerKey), url: document });
+          }
+          return;
+        }
+        if (!document || typeof document !== 'object') return;
+        const url = document.url || document.fileUrl || document.documentUrl || document.path || document.uri;
+        const key = normalizeDocumentKey(document.documentKey || document.key || document.id || `${containerKey}-${index}`);
+        if (typeof url !== 'string' || !url || seenKeys.has(key)) return;
+        seenKeys.add(key);
+        attachments.push({
+          ...document,
+          key,
+          label: document.label || document.name || document.title || document.type || formatSubmittedLabel(containerKey),
+          url,
+        });
+      });
+    });
+  });
+
+  return attachments;
+}
+
+function DocumentVersionHistory({ label, versionHistory = [], onOpenVersion }) {
+  if (!Array.isArray(versionHistory) || versionHistory.length === 0) return null;
+  return (
+    <details className="document-version-history">
+      <summary>Version history ({versionHistory.length})</summary>
+      <ol>
+        {versionHistory.map((version, index) => {
+          const timestamp = version.replacedAt || version.reviewedAt || version.createdAt || version.uploadedAt;
+          const versionStatus = version.status || version.reviewStatus;
+          const reasonText = version.reason || version.rejectionReason;
+          const noteText = version.note || version.rejectionNote;
+          return (
+            <li key={version.id || version.version || `${version.url || version.fileUrl || index}`}>
+              <div className="version-history-copy">
+                <span>
+                  <strong>{version.version ? `Version ${version.version}` : `Previous version ${versionHistory.length - index}`}</strong>
+                  {versionStatus ? ` · ${titleCase(versionStatus)}` : ''}
+                  {timestamp ? ` · ${new Date(timestamp).toLocaleString()}` : ''}
+                </span>
+                {reasonText && (
+                  <small className="version-history-reason">
+                    Reason: {reasonText}{noteText ? ` — ${noteText}` : ''}
+                  </small>
+                )}
+              </div>
+              {(version.url || version.fileUrl || version.documentUrl) && (
+                <button
+                  type="button"
+                  className="text-action"
+                  onClick={() => onOpenVersion(`${label} — v${version.version || versionHistory.length - index}`, version.url || version.fileUrl || version.documentUrl)}
+                >
+                  Open file
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+function DocumentDecisionControls({ decision, onChange, disabled }) {
+  const isDeclined = decision?.status === 'declined';
+  const missingReason = isDeclined && !decision?.reasonCode;
+  return (
+    <div className="document-decision-controls">
+      <div className="document-decision-buttons" role="group" aria-label="Document review decision">
+        <button
+          type="button"
+          className={`button small-btn ${decision?.status === 'approved' ? 'button-good' : 'button-light'}`}
+          aria-pressed={decision?.status === 'approved'}
+          disabled={disabled}
+          onClick={() => onChange({ status: 'approved', reasonCode: '', note: '' })}
+        >
+          ✓ Approve
+        </button>
+        <button
+          type="button"
+          className={`button small-btn ${isDeclined ? 'button-danger' : 'button-light'}`}
+          aria-pressed={isDeclined}
+          disabled={disabled}
+          onClick={() => onChange({ status: 'declined', reasonCode: decision?.reasonCode || '', note: decision?.note || '' })}
+        >
+          Decline
+        </button>
+      </div>
+      {isDeclined && (
+        <div className="document-decline-fields">
+          <label>
+            Reason for re-upload *
+            <select
+              className={missingReason ? 'select-missing-reason' : undefined}
+              value={decision.reasonCode || ''}
+              onChange={(event) => onChange({ ...decision, reasonCode: event.target.value })}
+              disabled={disabled}
+              required
+            >
+              <option value="">Choose a rejection reason</option>
+              {DOCUMENT_DECLINE_REASONS.map(([value, label]) => (
+                <option value={value} key={value}>{label}</option>
+              ))}
+            </select>
+          </label>
+          {missingReason && <small className="field-validation-hint">Rejection reason is required when declining.</small>}
+          <label>
+            Custom note (optional)
+            <textarea
+              value={decision.note || ''}
+              onChange={(event) => onChange({ ...decision, note: event.target.value })}
+              placeholder="Add details to help the customer upload a replacement"
+              rows={2}
+              disabled={disabled}
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function formatSubmittedValue(value) {
   if (value === null || value === undefined || value === '') return 'Not provided';
@@ -43,7 +316,18 @@ function formatSubmittedLabel(key) {
   return key.replace(/([A-Z])/g, ' $1').replaceAll('_', ' ').trim();
 }
 
-function StudioImageAttachment({ token, label, url, metadata }) {
+function StudioImageAttachment({
+  token,
+  label,
+  url,
+  metadata,
+  decision,
+  onDecisionChange,
+  versionHistory = [],
+  onOpenVersion,
+  interactive = true,
+  disabled,
+}) {
   const [source, setSource] = useState('');
   const [error, setError] = useState('');
 
@@ -83,11 +367,14 @@ function StudioImageAttachment({ token, label, url, metadata }) {
   }, [token, url]);
 
   return (
-    <article className="studio-image-card">
+    <article className={`studio-image-card document-review-card${decision?.status ? ` ${decision.status}` : ''}`}>
       <div className="studio-image-card-title">
         <strong>{label}</strong>
         {metadata ? <small>{metadata}</small> : null}
       </div>
+      {decision?.status === 'approved' && <span className="document-review-badge approved">✓ Approved</span>}
+      {decision?.status === 'declined' && <span className="document-review-badge declined">Re-upload requested</span>}
+      {!decision?.status && <span className="document-review-badge pending">Pending review</span>}
       {source ? (
         <a href={source} target="_blank" rel="noreferrer">
           <img
@@ -104,6 +391,10 @@ function StudioImageAttachment({ token, label, url, metadata }) {
       ) : (
         <p className="drawer-muted-note">Loading image…</p>
       )}
+      {interactive && (
+        <DocumentDecisionControls decision={decision} onChange={onDecisionChange} disabled={disabled} />
+      )}
+      <DocumentVersionHistory label={label} versionHistory={versionHistory} onOpenVersion={onOpenVersion} />
     </article>
   );
 }
@@ -116,14 +407,21 @@ export function DetailDrawer({
   onEdit,
   onAction,
   busy,
+  embedded = false,
 }) {
+  const drawerRef = useRef(null);
+  const docPreviewRef = useRef(null);
+  const onCloseRef = useRef(onClose);
   const [reason, setReason] = useState(record?.rejectionReason || record?.cancelReason || '');
   const [rescheduleDate, setRescheduleDate] = useState(record?.dateLabel || 'Tomorrow');
   const [rescheduleSlot, setRescheduleSlot] = useState(record?.timeSlot || '4:00 PM');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [docPreview, setDocPreview] = useState(null);
   const [docError, setDocError] = useState('');
+  const [documentDecisions, setDocumentDecisions] = useState({});
+  const [reloadTick, setReloadTick] = useState(0);
   const [verificationDetails, setVerificationDetails] = useState(null);
+  const [verificationLoadError, setVerificationLoadError] = useState('');
   const [studioProfile, setStudioProfile] = useState(null);
   const [studioMedia, setStudioMedia] = useState([]);
   const [studioServices, setStudioServices] = useState([]);
@@ -132,9 +430,57 @@ export function DetailDrawer({
   const [studioDetailsError, setStudioDetailsError] = useState('');
 
   useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const drawer = drawerRef.current;
+    if (!drawer) return undefined;
+
+    const previousFocus = document.activeElement;
+    drawer.focus();
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab' || embedded) return;
+
+      const focusable = Array.from(
+        drawer.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        drawer.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !drawer.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !drawer.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [active, record?.id, embedded]);
+
+  useEffect(() => {
     setReason(record?.rejectionReason || record?.cancelReason || '');
     setRescheduleDate(record?.dateLabel || 'Tomorrow');
     setRescheduleSlot(record?.timeSlot || '4:00 PM');
+    setDocumentDecisions({});
     setConfirmDelete(false);
     setDocError('');
     setDocPreview((prev) => {
@@ -155,6 +501,7 @@ export function DetailDrawer({
     const studioId = String(record?.studioId || record?.id || '');
     if (!['Verification', 'Studios'].includes(active) || !record || !token || !studioId) {
       setVerificationDetails(null);
+      setVerificationLoadError('');
       setStudioProfile(null);
       setStudioMedia([]);
       setStudioServices([]);
@@ -166,6 +513,7 @@ export function DetailDrawer({
 
     let cancelled = false;
     setVerificationDetails(null);
+    setVerificationLoadError('');
     setStudioProfile(null);
     setStudioMedia([]);
     setStudioServices([]);
@@ -173,8 +521,18 @@ export function DetailDrawer({
     setStudioDetailsBusy(true);
     setStudioDetailsError('');
 
+    getAdminVerifications(token, { id: studioId, limit: 1 })
+      .then((rows) => {
+        if (cancelled) return;
+        setVerificationDetails(Array.isArray(rows) ? rows[0] || record : record);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setVerificationLoadError(error.message || 'Unable to load the verification record.');
+        }
+      });
+
     Promise.allSettled([
-      getAdminVerifications(token, { id: studioId, limit: 1 }),
       getAdminStudios(token, { id: studioId, limit: 1 }),
       getAdminMedia(token, { studioId, limit: 200 }),
       getAdminServices(token, { studioId, limit: 200 }),
@@ -185,19 +543,15 @@ export function DetailDrawer({
         results[index].status === 'fulfilled' && Array.isArray(results[index].value)
           ? results[index].value
           : [];
-      const verificationRows = rowsAt(0);
-      const studioRows = rowsAt(1);
-      setVerificationDetails(verificationRows[0] || record);
+      const studioRows = rowsAt(0);
       setStudioProfile(studioRows[0] || null);
-      setStudioMedia(rowsAt(2));
-      setStudioServices(rowsAt(3));
-      setStudioStaff(rowsAt(4));
+      setStudioMedia(rowsAt(1));
+      setStudioServices(rowsAt(2));
+      setStudioStaff(rowsAt(3));
 
       const failures = results
         .filter((result) => result.status === 'rejected')
         .map((result) => result.reason?.message || 'Unable to load a studio detail resource.');
-      if (verificationRows.length === 0) failures.push('No KYC review record was returned.');
-      if (studioRows.length === 0) failures.push('No studio profile record was returned.');
       setStudioDetailsError(failures.join(' '));
     }).finally(() => {
       if (!cancelled) setStudioDetailsBusy(false);
@@ -206,7 +560,7 @@ export function DetailDrawer({
     return () => {
       cancelled = true;
     };
-  }, [active, record?.id, record?.studioId, token]);
+  }, [active, record?.id, record?.studioId, record?.updatedAt, record?.verificationStatus, reloadTick, token]);
 
   if (!record) return null;
 
@@ -214,11 +568,13 @@ export function DetailDrawer({
   const entries = Object.entries(detailsRecord).filter(
     ([key, value]) =>
       !HIDDEN_DETAIL_KEYS.has(key) &&
+      !['documentReviews', 'documentVersionHistory'].includes(key) &&
       value !== '' &&
       value !== null &&
       value !== undefined,
   );
   const title = record.name || record.title || record.code || record.studioName || 'Record details';
+  const isVerificationReview = active === 'Verification';
 
   const openProtectedDoc = async (label, url) => {
     setDocError('');
@@ -229,6 +585,9 @@ export function DetailDrawer({
           if (prev?.objectUrl) URL.revokeObjectURL(prev.objectUrl);
           return { label, ...result };
         });
+        window.requestAnimationFrame(() =>
+          docPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }),
+        );
       } else {
         window.open(url, '_blank', 'noopener,noreferrer');
       }
@@ -237,10 +596,13 @@ export function DetailDrawer({
     }
   };
 
-  const kycDocs =
-    ['Verification', 'Studios'].includes(active)
-      ? KYC_DOC_FIELDS.filter(([key]) => Boolean(detailsRecord[key]))
-      : [];
+  const rawKycDocs = ['Verification', 'Studios'].includes(active)
+    ? collectKycDocuments([detailsRecord, studioProfile])
+    : [];
+  const kycDocs = rawKycDocs.map((document) => ({
+    ...document,
+    versionHistory: getVersionHistory(document, detailsRecord, studioProfile),
+  }));
   const studioProfileEntries = studioProfile
     ? Object.entries(studioProfile).filter(
         ([key, value]) =>
@@ -250,20 +612,135 @@ export function DetailDrawer({
           value !== undefined,
       )
     : [];
-  const studioImageAttachments = [
+
+  const studioImageCandidates = [
     studioProfile?.imageAsset
-      ? { key: 'profile-cover', label: 'Studio cover image', url: studioProfile.imageAsset }
+      ? { ...studioProfile, key: 'studio_cover', label: 'Studio cover image', url: studioProfile.imageAsset }
       : null,
     studioProfile?.storefrontPhotoUrl
-      ? { key: 'storefront', label: 'Storefront photo', url: studioProfile.storefrontPhotoUrl }
+      ? { ...studioProfile, key: 'studio_storefront', label: 'Storefront photo', url: studioProfile.storefrontPhotoUrl }
       : null,
-    ...studioMedia.map((item) => ({
-      key: item.id || `${item.mediaRole}-${item.sortOrder}`,
-      label: `${titleCase(item.mediaRole || 'image')}${item.categoryTag ? ` · ${item.categoryTag}` : ''}`,
-      url: item.imageUrl,
-      metadata: `Order ${item.sortOrder ?? 0}`,
-    })),
-  ].filter((item) => item && item.url);
+    ...studioMedia
+      .filter((item) => {
+        const role = String(item.mediaRole || '').toLowerCase();
+        if (role === 'cover' && studioProfile?.imageAsset) return false;
+        if (role === 'storefront' && studioProfile?.storefrontPhotoUrl) return false;
+        return true;
+      })
+      .map((item) => {
+        const role = String(item.mediaRole || '').toLowerCase();
+        const key = role === 'cover'
+          ? 'studio_cover'
+          : role === 'storefront'
+            ? 'studio_storefront'
+            : (item.id ? `slider:${item.id}` : `slider-${item.sortOrder}`);
+        return {
+          ...item,
+          key,
+          label: `${titleCase(item.mediaRole || 'image')}${item.categoryTag ? ` · ${item.categoryTag}` : ''}`,
+          url: item.imageUrl,
+          metadata: `Order ${item.sortOrder ?? 0}`,
+        };
+      }),
+    ...[detailsRecord, studioProfile]
+      .filter(Boolean)
+      .flatMap((source, sourceIndex) =>
+        Object.entries(source)
+          .filter(
+            ([key, value]) =>
+              !['imageasset', 'storefrontphotourl'].includes(key.toLowerCase()) &&
+              /image|photo|logo|cover|storefront/i.test(key) &&
+              typeof value === 'string' &&
+              value,
+          )
+          .map(([key, url]) => ({
+            ...source,
+            key: `profile-${sourceIndex}-${key}`,
+            label: formatSubmittedLabel(key),
+            url,
+          })),
+      ),
+  ].filter(
+    (item, index, items) => item && item.url && items.findIndex((candidate) => candidate?.key === item.key) === index,
+  );
+  const studioImageAttachments = studioImageCandidates.map((document) => ({
+    ...document,
+    versionHistory: getVersionHistory(document, detailsRecord, studioProfile),
+  }));
+
+  const reviewableDocuments = [...kycDocs, ...studioImageAttachments];
+  const getEffectiveDecision = (document) =>
+    documentDecisions[document.key] || getSavedDocumentDecision(document, detailsRecord, studioProfile, record);
+  const effectiveDecisions = reviewableDocuments.map((document) => ({
+    document,
+    decision: getEffectiveDecision(document),
+  }));
+  const declinedDocuments = effectiveDecisions.filter(({ decision }) => decision?.status === 'declined');
+  const declinedMissingReasonCount = declinedDocuments.filter(({ decision }) => !decision?.reasonCode).length;
+  const approvedDocumentCount = effectiveDecisions.filter(({ decision }) => decision?.status === 'approved').length;
+  const unreviewedCount = effectiveDecisions.filter(({ decision }) => !decision?.status).length;
+  const allDocumentsReviewed = reviewableDocuments.length > 0 && unreviewedCount === 0;
+  const allDocumentsApproved = allDocumentsReviewed && declinedDocuments.length === 0;
+  const hasStagedDocumentDecision = Object.keys(documentDecisions).length > 0;
+  const currentVerificationStatus = String(detailsRecord.verificationStatus || record.rawStatus || '').toLowerCase();
+  const hasActionableReviewChange =
+    hasStagedDocumentDecision ||
+    (allDocumentsApproved && currentVerificationStatus !== 'verified');
+  const finalizeLabel = declinedDocuments.length
+    ? `Send Decision — ${declinedDocuments.length} Re-upload ${declinedDocuments.length === 1 ? 'Requested' : 'Requests'}`
+    : allDocumentsApproved
+      ? 'Approve Application'
+      : 'Finalize Review';
+  const headerStatusLabel = detailsRecord.verificationStatus
+    ? titleCase(detailsRecord.verificationStatus)
+    : record.status;
+
+  const stageDocumentDecision = (key, decision) => {
+    setDocumentDecisions((current) => ({ ...current, [key]: decision }));
+  };
+
+  const approveAllDocuments = () => {
+    setDocumentDecisions((current) => ({
+      ...current,
+      ...Object.fromEntries(reviewableDocuments.map((document) => [document.key, { status: 'approved', reasonCode: '', note: '' }])),
+    }));
+  };
+
+  const finalizeDocumentReview = async () => {
+    if (!allDocumentsReviewed || !hasActionableReviewChange) return;
+    if (declinedMissingReasonCount > 0) return;
+
+    const decisions = effectiveDecisions.map(({ document, decision }) => {
+      const reasonLabel = DOCUMENT_DECLINE_REASONS.find(([value]) => value === decision.reasonCode)?.[1] || '';
+      return {
+        key: document.key,
+        label: document.label,
+        status: decision.status,
+        reasonCode: decision.status === 'declined' ? decision.reasonCode : '',
+        reason: decision.status === 'declined' ? reasonLabel : '',
+        note: decision.status === 'declined' ? (decision.note || '').trim() : '',
+      };
+    });
+    const approvedLabels = decisions.filter((decision) => decision.status === 'approved').map((decision) => decision.label);
+    const declinedItems = decisions.filter((decision) => decision.status === 'declined');
+    const summaryLines = [
+      approvedLabels.length ? `Approved documents: ${approvedLabels.join(', ')}` : '',
+      ...declinedItems.map((decision) => `${decision.label}: ${decision.reason}${decision.note ? ` — ${decision.note}` : ''}`),
+    ].filter(Boolean);
+    const succeeded = await onAction('document-review-finalize', detailsRecord, {
+      status: declinedItems.length ? 'rejected' : 'verified',
+      reason: summaryLines.join('\n'),
+      documentDecisions: decisions,
+      notification: {
+        title: declinedItems.length ? 'Re-upload Requested' : 'Application Approved',
+        message: summaryLines.join('\n'),
+      },
+    });
+    if (succeeded) {
+      setDocumentDecisions({});
+      setReloadTick((t) => t + 1);
+    }
+  };
 
   const previewUrl = record.imageUrl || record.imageAsset;
   const canInlinePreview =
@@ -280,32 +757,101 @@ export function DetailDrawer({
 
   return (
     <div
-      className="drawer-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      className={
+        embedded
+          ? 'verification-review-embedded'
+          : `drawer-backdrop${isVerificationReview ? ' verification-review-backdrop' : ''}`
+      }
+      onMouseDown={
+        embedded
+          ? undefined
+          : (event) => {
+              if (event.target === event.currentTarget) onClose();
+            }
+      }
     >
-      <aside className="detail-drawer">
-        <div className="drawer-top">
-          <span>{active.toUpperCase()} RECORD</span>
-          <button className="icon-button" onClick={onClose} aria-label="Close details">
-            ×
-          </button>
-        </div>
-
-        <div className="drawer-identity">
-          <div className="drawer-avatar">{initials(title)}</div>
-          <div>
-            <h2>{title}</h2>
-            <p>{record.id}</p>
+      <aside
+        ref={drawerRef}
+        className={`detail-drawer${isVerificationReview ? ' verification-review' : ''}`}
+        role={embedded ? 'region' : 'dialog'}
+        aria-modal={embedded ? undefined : 'true'}
+        aria-labelledby="detail-drawer-title"
+        tabIndex={-1}
+      >
+        {!embedded && (
+          <div className="drawer-top">
+            <span>{isVerificationReview ? 'MERCHANT VERIFICATION REVIEW' : `${active.toUpperCase()} RECORD`}</span>
+            <button
+              className="icon-button"
+              onClick={onClose}
+              aria-label={isVerificationReview ? 'Close verification review' : 'Close details'}
+            >
+              ×
+            </button>
           </div>
-        </div>
+        )}
 
-        {record.status ? (
-          <div className="drawer-status">
-            <StatusPill value={record.status} />
+        {isVerificationReview ? (
+          <div className="verification-review-header">
+            <div className="verification-review-header-left">
+              <div className="drawer-avatar">{initials(title)}</div>
+              <div className="verification-review-title-block">
+                <div className="verification-review-title-row">
+                  <h2 id="detail-drawer-title">{title}</h2>
+                  {headerStatusLabel ? <StatusPill value={headerStatusLabel} /> : null}
+                </div>
+                <p>
+                  {detailsRecord.merchantName ? `${detailsRecord.merchantName} · ` : ''}
+                  {detailsRecord.merchantEmail ? `${detailsRecord.merchantEmail} · ` : ''}
+                  {record.id}
+                </p>
+              </div>
+            </div>
+            <div className="verification-review-header-actions">
+              <span className="review-progress-chip">
+                {approvedDocumentCount}/{reviewableDocuments.length} approved
+                {declinedDocuments.length > 0 ? ` · ${declinedDocuments.length} declined` : ''}
+                {unreviewedCount > 0 ? ` · ${unreviewedCount} pending` : ''}
+              </span>
+              <button
+                type="button"
+                className="button button-good small-btn"
+                disabled={busy || reviewableDocuments.length === 0 || allDocumentsApproved}
+                onClick={approveAllDocuments}
+              >
+                ✓ Approve All
+              </button>
+              {embedded && (
+                <button
+                  type="button"
+                  className="icon-button verification-review-close"
+                  onClick={onClose}
+                  aria-label="Close verification review"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           </div>
-        ) : null}
+        ) : (
+          <>
+            <div className="drawer-identity">
+              <div className="drawer-avatar">{initials(title)}</div>
+              <div>
+                <h2 id="detail-drawer-title">{title}</h2>
+                <p>{record.id}</p>
+              </div>
+            </div>
+
+            {record.status ? (
+              <div className="drawer-status">
+                <StatusPill value={record.status} />
+              </div>
+            ) : null}
+          </>
+        )}
+
+        <div className="drawer-scroll-content">
 
         {canInlinePreview && (
           <div className="media-preview-box">
@@ -315,12 +861,18 @@ export function DetailDrawer({
 
         {['Verification', 'Studios'].includes(active) && (
           <>
+            <div className={isVerificationReview ? 'verification-review-grid' : undefined}>
             <div className="drawer-section">
               <div className="drawer-section-title">Complete studio profile</div>
               {studioDetailsBusy && <p className="drawer-muted-note">Loading submitted profile details…</p>}
+              {verificationLoadError && (
+                <div className="inline-api-error">
+                  Verification actions are unavailable until the KYC record loads. {verificationLoadError}
+                </div>
+              )}
               {studioDetailsError && (
                 <div className="inline-api-error">
-                  Could not load all studio review information. Verification decisions are disabled. {studioDetailsError}
+                  Some studio details could not be loaded. {studioDetailsError}
                 </div>
               )}
               {studioProfileEntries.length > 0 ? (
@@ -338,6 +890,77 @@ export function DetailDrawer({
             </div>
 
             <div className="drawer-section">
+              <div className="document-review-heading">
+                <div className="drawer-section-title">Uploaded KYC & business documents</div>
+              </div>
+              {kycDocs.length === 0 ? (
+                <p className="drawer-muted-note">No uploaded compliance documents were returned for this studio.</p>
+              ) : (
+                <div className="document-review-list">
+                  {kycDocs.map((document) => {
+                    const decision = getEffectiveDecision(document);
+                    return (
+                      <article
+                        key={document.key}
+                        className={`document-review-card${decision?.status ? ` ${decision.status}` : ''}`}
+                      >
+                        <div className="document-review-card-heading">
+                          <strong>{document.label}</strong>
+                          <button
+                            type="button"
+                            className="button button-light small-btn"
+                            onClick={() => openProtectedDoc(document.label, document.url)}
+                            disabled={busy}
+                          >
+                            View file <Icon name="arrow" />
+                          </button>
+                        </div>
+                        {decision?.status === 'approved' && (
+                          <span className="document-review-badge approved">✓ Approved</span>
+                        )}
+                        {decision?.status === 'declined' && (
+                          <span className="document-review-badge declined">Re-upload requested</span>
+                        )}
+                        {!decision?.status && (
+                          <span className="document-review-badge pending">Pending review</span>
+                        )}
+                        {isVerificationReview && (
+                          <DocumentDecisionControls
+                            decision={decision}
+                            onChange={(nextDecision) => stageDocumentDecision(document.key, nextDecision)}
+                            disabled={busy}
+                          />
+                        )}
+                        <DocumentVersionHistory
+                          label={document.label}
+                          versionHistory={document.versionHistory}
+                          onOpenVersion={openProtectedDoc}
+                        />
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+              {docError && <div className="inline-api-error">{docError}</div>}
+              {docPreview && (
+                <div className="kyc-preview-card" ref={docPreviewRef}>
+                  <div className="kyc-preview-head">
+                    <strong>{docPreview.label}</strong>
+                    <a href={docPreview.objectUrl} target="_blank" rel="noreferrer">
+                      Open in new tab
+                    </a>
+                  </div>
+                  {docPreview.contentType.includes('pdf') ? (
+                    <iframe title={docPreview.label} src={docPreview.objectUrl} className="kyc-pdf-frame" />
+                  ) : (
+                    <img src={docPreview.objectUrl} alt={docPreview.label} className="kyc-img-frame" />
+                  )}
+                </div>
+              )}
+            </div>
+            </div>
+
+            <div className="drawer-section">
               <div className="drawer-section-title">Studio images and gallery</div>
               {studioImageAttachments.length > 0 ? (
                 <div className="studio-image-grid">
@@ -348,6 +971,12 @@ export function DetailDrawer({
                       label={item.label}
                       url={item.url}
                       metadata={item.metadata}
+                      decision={getEffectiveDecision(item)}
+                      onDecisionChange={(decision) => stageDocumentDecision(item.key, decision)}
+                      versionHistory={item.versionHistory}
+                      onOpenVersion={openProtectedDoc}
+                      interactive={isVerificationReview}
+                      disabled={busy}
                     />
                   ))}
                 </div>
@@ -412,42 +1041,6 @@ export function DetailDrawer({
               ) : null}
             </div>
 
-            <div className="drawer-section">
-              <div className="drawer-section-title">Submitted KYC & Compliance Documents</div>
-            {kycDocs.length === 0 ? (
-              <p className="drawer-muted-note">No uploaded compliance document URLs on this studio yet.</p>
-            ) : (
-              <div className="doc-pill-grid">
-                {kycDocs.map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="button button-light small-btn"
-                    onClick={() => openProtectedDoc(label, detailsRecord[key])}
-                    disabled={busy}
-                  >
-                    {label} <Icon name="arrow" />
-                  </button>
-                ))}
-              </div>
-            )}
-            {docError && <div className="inline-api-error">{docError}</div>}
-            {docPreview && (
-              <div className="kyc-preview-card">
-                <div className="kyc-preview-head">
-                  <strong>{docPreview.label}</strong>
-                  <a href={docPreview.objectUrl} target="_blank" rel="noreferrer">
-                    Open in new tab
-                  </a>
-                </div>
-                {docPreview.contentType.includes('pdf') ? (
-                  <iframe title={docPreview.label} src={docPreview.objectUrl} className="kyc-pdf-frame" />
-                ) : (
-                  <img src={docPreview.objectUrl} alt={docPreview.label} className="kyc-img-frame" />
-                )}
-              </div>
-            )}
-            </div>
           </>
         )}
 
@@ -465,9 +1058,14 @@ export function DetailDrawer({
             </div>
           ))}
         </div>
+        </div>
 
         <div className="drawer-footer">
-          {active === 'OTP activity' ? (
+          {active === 'Master catalog' ? (
+            <div className="drawer-footnote">
+              <Icon name="shield" /> Read-only master service catalog.
+            </div>
+          ) : active === 'OTP activity' ? (
             <div className="drawer-footnote">
               <Icon name="shield" /> Read-only masked OTP audit log. Codes are never returned.
             </div>
@@ -576,7 +1174,7 @@ export function DetailDrawer({
                   <button
                     type="button"
                     className="button button-good small-btn"
-                    disabled={busy || studioDetailsBusy || Boolean(studioDetailsError) || !verificationDetails}
+                    disabled={busy || Boolean(verificationLoadError) || !verificationDetails}
                     onClick={() => onAction('studio-toggle-verify', record)}
                   >
                     {record.isVerified ? 'Mark unverified' : 'Mark verified'}
@@ -593,38 +1191,36 @@ export function DetailDrawer({
               )}
 
               {active === 'Verification' && (
-                <div className="inline-action-box">
-                  <div className="action-row">
-                    <button
-                      type="button"
-                      className="button button-good small-btn"
-                      disabled={busy || studioDetailsBusy || Boolean(studioDetailsError) || !verificationDetails}
-                      onClick={() => onAction('verify-status', detailsRecord, { status: 'verified' })}
-                    >
-                      Approve & verify
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-light small-btn"
-                      disabled={busy || studioDetailsBusy || Boolean(studioDetailsError) || !verificationDetails}
-                      onClick={() => onAction('verify-status', detailsRecord, { status: 'under_review' })}
-                    >
-                      Mark under review
-                    </button>
+                <div className="document-review-finalize">
+                  <div>
+                    <strong>{approvedDocumentCount} approved · {declinedDocuments.length} re-upload requested{unreviewedCount > 0 ? ` · ${unreviewedCount} pending` : ''}</strong>
+                    <small>
+                      {reviewableDocuments.length === 0
+                        ? 'No uploaded documents or studio photos found to review yet.'
+                        : !allDocumentsReviewed
+                          ? `Review all ${reviewableDocuments.length} uploaded items (${unreviewedCount} remaining) before finalizing.`
+                          : declinedMissingReasonCount > 0
+                            ? `Select a rejection reason for ${declinedMissingReasonCount} declined ${declinedMissingReasonCount === 1 ? 'item' : 'items'} to continue.`
+                            : !hasActionableReviewChange
+                              ? 'Toggle Approve or Decline on any document to stage changes locally.'
+                              : 'Decisions are staged locally. Finalizing sends one consolidated notification and email.'}
+                    </small>
                   </div>
-                  <input
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="Rejection reason (required to reject)"
-                    aria-label="Rejection reason"
-                  />
                   <button
                     type="button"
-                    className="button button-danger small-btn"
-                    disabled={busy || studioDetailsBusy || Boolean(studioDetailsError) || !verificationDetails}
-                    onClick={() => onAction('verify-status', detailsRecord, { status: 'rejected', reason })}
+                    className={`button ${declinedDocuments.length ? 'button-danger' : 'button-good'} document-finalize-button`}
+                    disabled={
+                      busy ||
+                      Boolean(verificationLoadError) ||
+                      !verificationDetails ||
+                      reviewableDocuments.length === 0 ||
+                      !allDocumentsReviewed ||
+                      !hasActionableReviewChange ||
+                      declinedMissingReasonCount > 0
+                    }
+                    onClick={finalizeDocumentReview}
                   >
-                    Reject verification
+                    {busy ? 'Submitting review…' : finalizeLabel}
                   </button>
                 </div>
               )}
@@ -917,6 +1513,12 @@ function getFormSpec(active, editingRecord, lookups) {
         fields: [
           { key: 'studioId', label: 'Studio', type: 'select', required: true, options: studiosOpts },
           { key: 'name', label: 'Name', type: 'text', required: true },
+          {
+            key: 'roleDesignation',
+            label: 'Role / Designation',
+            type: 'text',
+            placeholder: 'e.g. Senior Stylist, Master Barber, Manager',
+          },
           { key: 'specialty', label: 'Specialty', type: 'text' },
           { key: 'experienceYears', label: 'Experience (years)', type: 'number', defaultValue: 2 },
           { key: 'rating', label: 'Rating (0-5)', type: 'number', defaultValue: 4.8 },
@@ -1051,6 +1653,10 @@ function buildInitialValues(spec, record) {
       val = record.rawMediaRole;
     } else if (field.key === 'role' && record?.rawRole) {
       val = record.rawRole;
+    } else if (field.key === 'roleDesignation' && record?.rawRoleDesignation !== undefined) {
+      val = record.rawRoleDesignation;
+    } else if (field.key === 'specialty' && record?.rawSpecialty !== undefined) {
+      val = record.rawSpecialty;
     } else if (field.key === 'password') {
       val = '';
     }

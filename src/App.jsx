@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_BASE_URL,
   deleteAdminBooking,
@@ -58,6 +58,7 @@ const emptyData = {
   consumers: [],
   merchants: [],
   services: [],
+  masterCatalog: [],
   staff: [],
   payouts: [],
   memberships: [],
@@ -136,6 +137,9 @@ function matchesPageFilter(active, row, filter) {
     if (['read', 'unread'].includes(target)) return status === target;
     return role === target;
   }
+  if (active === 'Master catalog') {
+    return String(row.rawGenderTarget || row.genderTarget || '').toLowerCase() === target;
+  }
   if (active === 'Plans') {
     return String(row.popularLabel || '').toLowerCase() === target;
   }
@@ -152,12 +156,13 @@ function App() {
   const [loadErrors, setLoadErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState(null);
   const [period, setPeriod] = useState('weekly');
   const [active, setActive] = useState('Overview');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [selected, setSelected] = useState(null);
+  const verificationListRef = useRef(null);
+  const verificationDetailRef = useRef(null);
   const [formState, setFormState] = useState(null);
   const [formError, setFormError] = useState('');
   const [toast, setToast] = useState('');
@@ -221,7 +226,6 @@ function App() {
       } else {
         setApiData(result.data);
         setLoadErrors(result.errors);
-        setLastUpdated(new Date());
       }
       setLoading(false);
     });
@@ -284,7 +288,6 @@ function App() {
       }
       setApiData(result.data);
       setLoadErrors(result.errors);
-      setLastUpdated(new Date());
       setLoading(false);
       if (!silent) {
         notify(Object.keys(result.errors).length ? 'Some API resources could not be refreshed.' : 'Live data refreshed.');
@@ -318,7 +321,9 @@ function App() {
   const exportCsv = () => {
     const data = active === 'Overview' ? records.Bookings : rows;
     if (!data.length) return notify('There are no live records to export.');
-    const keys = Object.keys(data[0]).filter((k) => !['rawStatus', 'rawMediaRole', 'rawRole'].includes(k));
+    const keys = Object.keys(data[0]).filter(
+      (k) => !['rawStatus', 'rawMediaRole', 'rawRole', 'rawRoleDesignation', 'rawSpecialty'].includes(k),
+    );
     const csv = [
       keys.join(','),
       ...data.map((row) =>
@@ -380,6 +385,24 @@ function App() {
       } else if (actionType === 'studio-toggle-verify') {
         await toggleAdminStudioVerify(session.token, record.id, !record.isVerified);
         notify('Studio verification status updated.');
+      } else if (actionType === 'document-review-finalize') {
+        const result = await updateAdminVerification(session.token, {
+          studioId: record.studioId || record.id,
+          status: extra.status,
+          reason: extra.reason || '',
+          documentDecisions: extra.documentDecisions || [],
+          notification: extra.notification || null,
+        });
+        const emailStatus = result?.emailDelivery?.status;
+        if (result?.emailDelivery?.sent) {
+          notify('Review finalized. Consolidated email & in-app notification sent.');
+        } else if (emailStatus === 'smtp_not_configured') {
+          notify('Review finalized & in-app notification sent (SMTP not configured for email).');
+        } else if (emailStatus === 'failed') {
+          notify('Review finalized & in-app notification sent, but email delivery failed.');
+        } else {
+          notify('Document review finalized with one consolidated decision.');
+        }
       } else if (actionType === 'verify-status') {
         await updateAdminVerification(session.token, {
           studioId: record.studioId || record.id,
@@ -424,8 +447,10 @@ function App() {
 
       const nextData = await refresh(true);
       syncSelectedAfterRefresh(nextData, targetPage, keepSelected ? record.id : null);
+      return true;
     } catch (error) {
       notify(error.message || 'Action failed.');
+      return false;
     } finally {
       setActionBusy(false);
     }
@@ -476,6 +501,20 @@ function App() {
     }
   };
 
+  const handleVerificationSelect = (record) => {
+    setSelected(record);
+    window.requestAnimationFrame(() =>
+      verificationDetailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    );
+  };
+
+  const returnToVerificationList = () => {
+    setSelected(null);
+    window.requestAnimationFrame(() =>
+      verificationListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    );
+  };
+
   if (!session || session?.user?.role !== 'admin') {
     return (
       <LoginScreen
@@ -488,10 +527,10 @@ function App() {
     );
   }
 
-  const failedResources = Object.keys(loadErrors);
   const currentErrorKey = pageConfig?.source;
   const currentError = currentErrorKey ? loadErrors[currentErrorKey] : '';
   const unreadNotifCount = (apiData.notifications || []).filter((n) => !n.isRead).length;
+  const isVerificationDetail = active === 'Verification' && Boolean(selected);
   const pendingVerifyCount = (apiData.verification || []).filter((v) =>
     ['submitted', 'under_review'].includes(String(v.verificationStatus || '').toLowerCase()),
   ).length;
@@ -597,6 +636,14 @@ function App() {
             <span>Admin</span>
             <Icon name="chevron" />
             <strong>{active}</strong>
+            {isVerificationDetail && (
+              <>
+                <Icon name="chevron" />
+                <strong className="breadcrumb-studio" aria-current="page">
+                  {selected.name || selected.studioName || 'Studio details'}
+                </strong>
+              </>
+            )}
           </div>
           <div className="topbar-actions">
             <label className="global-search">
@@ -623,80 +670,83 @@ function App() {
         </header>
 
         <div className="content-wrap">
-          <div className={'demo-banner connection-banner ' + (failedResources.length ? 'connection-partial' : '')}>
-            <span className="demo-dot" />
-            <span>
-              <strong>
-                {failedResources.length ? 'API connection is partial' : 'Connected as admin'}
-              </strong>{' '}
-              · Live data from {API_BASE_URL}
-              {lastUpdated
-                ? ' · Updated ' +
-                  lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : ''}
-            </span>
-            <button onClick={() => refresh(false)} disabled={loading}>
-              Refresh <Icon name="arrow" />
-            </button>
+          <div className="records-view-shell" ref={verificationListRef}>
+            {active === 'Overview' ? (
+              <OverviewDashboard
+                overview={apiData.overview}
+                records={records}
+                errors={loadErrors}
+                loading={loading}
+                period={period}
+                onChangePeriod={changePeriod}
+                onNavigate={openPage}
+                onSelectBooking={setSelected}
+                onExport={exportCsv}
+                query={query}
+              />
+            ) : active === 'Registration OTPs' ? (
+              <RegistrationOtpsPage
+                token={session.token}
+                data={apiData.registrationOtps}
+                error={loadErrors.registrationOtps}
+                loading={loading}
+                query={query}
+                setQuery={setQuery}
+                onUpdateData={(next) =>
+                  setApiData((prev) => ({ ...prev, registrationOtps: next }))
+                }
+                onSelect={setSelected}
+                onNotify={notify}
+              />
+            ) : (
+              <RecordsPage
+                active={active}
+                rows={rows}
+                sourceRows={records[active] || []}
+                config={pageConfig}
+                query={query}
+                setQuery={setQuery}
+                filter={filter}
+                setFilter={setFilter}
+                onSelect={active === 'Verification' ? handleVerificationSelect : setSelected}
+                selectedId={active === 'Verification' ? selected?.id : undefined}
+                onCreate={
+                  pageConfig.createLabel
+                    ? () => {
+                        setFormError('');
+                        setFormState({ page: active, record: null });
+                      }
+                    : null
+                }
+                onMarkAllRead={active === 'Notifications' ? handleMarkAllRead : null}
+                onExport={exportCsv}
+                error={currentError}
+                loading={loading}
+                busy={actionBusy}
+              />
+            )}
           </div>
-
-          {active === 'Overview' ? (
-            <OverviewDashboard
-              overview={apiData.overview}
-              records={records}
-              errors={loadErrors}
-              loading={loading}
-              period={period}
-              onChangePeriod={changePeriod}
-              onNavigate={openPage}
-              onSelectBooking={setSelected}
-              onExport={exportCsv}
-              query={query}
-            />
-          ) : active === 'Registration OTPs' ? (
-            <RegistrationOtpsPage
-              token={session.token}
-              data={apiData.registrationOtps}
-              error={loadErrors.registrationOtps}
-              loading={loading}
-              query={query}
-              setQuery={setQuery}
-              onUpdateData={(next) =>
-                setApiData((prev) => ({ ...prev, registrationOtps: next }))
-              }
-              onSelect={setSelected}
-              onNotify={notify}
-            />
-          ) : (
-            <RecordsPage
-              active={active}
-              rows={rows}
-              sourceRows={records[active] || []}
-              config={pageConfig}
-              query={query}
-              setQuery={setQuery}
-              filter={filter}
-              setFilter={setFilter}
-              onSelect={setSelected}
-              onCreate={
-                pageConfig.createLabel
-                  ? () => {
-                      setFormError('');
-                      setFormState({ page: active, record: null });
-                    }
-                  : null
-              }
-              onMarkAllRead={active === 'Notifications' ? handleMarkAllRead : null}
-              onExport={exportCsv}
-              error={currentError}
-              loading={loading}
-              busy={actionBusy}
-            />
+          {isVerificationDetail && (
+            <div className="verification-detail-view" ref={verificationDetailRef}>
+              <DetailDrawer
+                active="Verification"
+                record={selected}
+                token={session.token}
+                onClose={returnToVerificationList}
+                onEdit={(record) => {
+                  setFormError('');
+                  setFormState({ page: 'Verification', record });
+                }}
+                onAction={handleDrawerAction}
+                busy={actionBusy}
+                embedded
+              />
+            </div>
           )}
         </div>
       </main>
 
-      {selected && (
+      {selected && !isVerificationDetail && (
         <DetailDrawer
           active={active === 'Overview' ? 'Bookings' : active}
           record={selected}
@@ -863,6 +913,7 @@ function RecordsPage({
   filter,
   setFilter,
   onSelect,
+  selectedId,
   onCreate,
   onMarkAllRead,
   onExport,
@@ -939,7 +990,20 @@ function RecordsPage({
             </thead>
             <tbody>
               {rows.map((row) => (
-                <tr className="clickable-row" key={row.id} onClick={() => onSelect(row)}>
+                <tr
+                  className={'clickable-row' + (row.id === selectedId ? ' selected-row' : '')}
+                  key={row.id}
+                  tabIndex={active === 'Verification' ? 0 : undefined}
+                  aria-selected={active === 'Verification' ? row.id === selectedId : undefined}
+                  aria-label={active === 'Verification' ? `Review ${row.name || row.studioName || 'salon'}` : undefined}
+                  onClick={() => onSelect(row)}
+                  onKeyDown={(event) => {
+                    if (active === 'Verification' && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      onSelect(row);
+                    }
+                  }}
+                >
                   {config.columns.map(([key]) => (
                     <td key={key}>
                       <Cell value={row[key]} field={key} row={row} />

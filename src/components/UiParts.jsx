@@ -84,7 +84,7 @@ export function Cell({ value, field, row }) {
       </span>
     );
   }
-  if (['message', 'specialty', 'email', 'tagline', 'imageUrl'].includes(field)) {
+  if (['message', 'roleDesignation', 'specialty', 'email', 'tagline', 'imageUrl'].includes(field)) {
     return <span className="muted-cell truncate-cell">{value || '—'}</span>;
   }
   if (field === 'time' || field === 'expiresAt' || field === 'createdAt') {

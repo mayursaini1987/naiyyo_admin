@@ -11,6 +11,7 @@ import {
   getAdminPlans,
   getAdminRegistrationOtps,
   getAdminServices,
+  getMasterServiceCatalog,
   getAdminStaff,
   getAdminStudios,
   getAdminVerifications,
@@ -33,6 +34,7 @@ export const navSections = [
       ['Consumers', 'users'],
       ['Merchants', 'store'],
       ['Services', 'scissors'],
+      ['Master catalog', 'scissors'],
       ['Staff', 'users'],
     ],
   },
@@ -62,6 +64,7 @@ export const resourceLoaders = [
   ['consumers', (token) => getAdminConsumers(token)],
   ['merchants', (token) => getAdminMerchants(token)],
   ['services', (token) => getAdminServices(token)],
+  ['masterCatalog', () => getMasterServiceCatalog()],
   ['staff', (token) => getAdminStaff(token)],
   ['payouts', (token) => getAdminPayouts(token)],
   ['memberships', (token) => getAdminMemberships(token)],
@@ -149,6 +152,19 @@ export const pageData = {
       ['status', 'VERIFICATION'],
     ],
   },
+  'Master catalog': {
+    description: 'Platform service categories and the services available to salons during onboarding.',
+    endpoint: 'GET /service-catalog',
+    source: 'masterCatalog',
+    readOnly: true,
+    filterOptions: ['All', 'Male', 'Female', 'Unisex'],
+    columns: [
+      ['name', 'SERVICE'],
+      ['categoryName', 'CATEGORY'],
+      ['subcategoryName', 'SUBCATEGORY'],
+      ['genderTarget', 'GENDER'],
+    ],
+  },
   Services: {
     description: 'Service catalog across all studios with admin create, edit, toggle, and delete.',
     endpoint: 'GET|POST|DELETE /admin/services',
@@ -173,6 +189,7 @@ export const pageData = {
     columns: [
       ['name', 'TEAM MEMBER'],
       ['studio', 'SALON'],
+      ['roleDesignation', 'ROLE / DESIGNATION'],
       ['specialty', 'SPECIALTY'],
       ['experience', 'EXPERIENCE'],
       ['rating', 'RATING'],
@@ -358,10 +375,22 @@ export function normalizeRecords(data) {
     status: row.isActive ? 'Active' : 'Inactive',
   }));
 
+  const masterCatalog = asRows(data.masterCatalog).map((row) => ({
+    ...row,
+    name: row.serviceName || row.name || '—',
+    categoryName: row.categoryName || '—',
+    subcategoryName: row.subcategoryName || '—',
+    rawGenderTarget: row.genderTarget || 'unisex',
+    genderTarget: titleCase(row.genderTarget || 'unisex'),
+  }));
+
   const staff = asRows(data.staff).map((row) => ({
     ...row,
     name: row.name || '—',
     studio: row.studioName || 'Platform studio',
+    rawRoleDesignation: row.roleDesignation ?? row.designation ?? '',
+    roleDesignation: row.roleDesignation || row.designation || '—',
+    rawSpecialty: row.specialty ?? '',
     specialty: row.specialty || '—',
     experience: Number(row.experienceYears || 0) + ' years',
     rating: row.rating,
@@ -436,6 +465,7 @@ export function normalizeRecords(data) {
     Consumers: consumers,
     Merchants: merchants,
     Services: services,
+    'Master catalog': masterCatalog,
     Staff: staff,
     Payouts: payouts,
     Memberships: memberships,

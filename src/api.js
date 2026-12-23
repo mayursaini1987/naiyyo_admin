@@ -220,6 +220,20 @@ export function getAdminServices(token, params = {}) {
   return requestApi('admin/services', { token, params: { limit: 200, ...params } });
 }
 
+export async function getMasterServiceCatalog() {
+  const catalog = await requestApi('service-catalog');
+  return (catalog?.categories || []).flatMap((category) =>
+    (category.subcategories || []).flatMap((subcategory) =>
+      (subcategory.services || []).map((service) => ({
+        ...service,
+        serviceName: service.name,
+        categoryName: category.name,
+        subcategoryName: subcategory.name,
+      })),
+    ),
+  );
+}
+
 export function saveAdminService(token, body) {
   return requestApi('admin/services', { method: 'POST', token, body });
 }
