@@ -27,8 +27,10 @@ The portal integrates with:
 - `GET|POST /admin/verification` & `GET /registration/media?scope=kyc` for Indian KYC review and approval/rejection
 - `GET|POST|DELETE /admin/consumers` & `/admin/merchants` for user directory management
 - `GET|POST|DELETE /admin/services` & `/admin/staff` for catalog and floor operations
+- `GET|POST|DELETE /admin/staff-catalog` for role/designation options, with speciality categories sourced from `/service-catalog`
 - `GET|POST /admin/payouts` for merchant withdrawal status management
 - `GET|POST|DELETE /admin/memberships` & `/admin/plans` for subscriptions and plans
+- `GET|POST|PUT|PATCH|DELETE /admin/offers` for global, area-targeted, or individual consumer offers
 - `GET|POST|DELETE /admin/media` for studio banner, slider, and storefront assets
 - `GET|POST|DELETE /admin/notifications` for platform alerts and broadcasting
 - `GET /admin/otp-activity` for read-only masked OTP audit logs

@@ -19,6 +19,7 @@ const HIDDEN_DETAIL_KEYS = new Set([
   'rawRole',
   'rawRoleDesignation',
   'rawSpecialty',
+  'specialtyCategoryIds',
 ]);
 
 const KYC_DOC_FIELDS = [
@@ -1300,7 +1301,7 @@ export function DetailDrawer({
                 </div>
               )}
 
-              {['Consumers', 'Merchants', 'Memberships', 'Plans', 'Studio media'].includes(active) && (
+              {['Consumers', 'Merchants', 'Offers', 'Memberships', 'Plans', 'Studio media', 'Staff catalog'].includes(active) && (
                 <div className="action-row">
                   <button
                     type="button"
@@ -1308,7 +1309,7 @@ export function DetailDrawer({
                     disabled={busy}
                     onClick={() => onEdit(record)}
                   >
-                    Edit {active.toLowerCase()}
+                    Edit {active === 'Offers' ? 'offer' : active === 'Staff catalog' ? 'role' : active.toLowerCase()}
                   </button>
                 </div>
               )}
@@ -1370,6 +1371,18 @@ function getFormSpec(active, editingRecord, lookups) {
     value: p.id,
     label: `${p.name} (₹${p.monthlyPrice ?? 0}/mo)`,
   }));
+  const serviceCategories = [...new Map(
+    (lookups.masterCatalog || [])
+      .filter((row) => row.categoryId && row.categoryName)
+      .map((row) => [row.categoryId, { value: row.categoryId, label: row.categoryName }]),
+  ).values()];
+  const staffRoleOptions = (lookups.staffCatalog || [])
+    .filter((role) => role.isActive !== false)
+    .map((role) => ({ value: role.name, label: role.name }));
+  const currentRole = String(editingRecord?.rawRoleDesignation ?? editingRecord?.roleDesignation ?? '').trim();
+  if (currentRole && !staffRoleOptions.some((option) => option.value === currentRole)) {
+    staffRoleOptions.unshift({ value: currentRole, label: `${currentRole} (legacy)` });
+  }
 
   const isEdit = Boolean(editingRecord?.id);
 
@@ -1487,19 +1500,9 @@ function getFormSpec(active, editingRecord, lookups) {
         title: isEdit ? 'Edit service' : 'New service',
         fields: [
           { key: 'studioId', label: 'Studio', type: 'select', required: true, options: studiosOpts },
-          { key: 'name', label: 'Service name', type: 'text', required: true },
-          { key: 'category', label: 'Category', type: 'text' },
-          {
-            key: 'targetGender',
-            label: 'Target audience',
-            type: 'select',
-            defaultValue: 'unisex',
-            options: [
-              { value: 'unisex', label: 'Unisex' },
-              { value: 'men', label: 'Men' },
-              { value: 'women', label: 'Women' },
-            ],
-          },
+          { key: 'masterCategoryId', label: 'Category', type: 'catalog-category', required: true },
+          { key: 'masterSubcategoryId', label: 'Sub-Category', type: 'catalog-subcategory', required: true },
+          { key: 'masterServiceId', label: 'Service', type: 'catalog-service', required: true },
           { key: 'durationMinutes', label: 'Duration (minutes)', type: 'number', required: true, defaultValue: 30 },
           { key: 'price', label: 'Price (INR)', type: 'number', required: true },
           { key: 'description', label: 'Description', type: 'textarea' },
@@ -1516,16 +1519,35 @@ function getFormSpec(active, editingRecord, lookups) {
           {
             key: 'roleDesignation',
             label: 'Role / Designation',
-            type: 'text',
-            placeholder: 'e.g. Senior Stylist, Master Barber, Manager',
+            type: 'select',
+            required: true,
+            options: [
+              { value: '', label: staffRoleOptions.length ? 'Choose a role / designation' : 'Add a role in Staff catalog first' },
+              ...staffRoleOptions,
+            ],
           },
-          { key: 'specialty', label: 'Specialty', type: 'text' },
+          {
+            key: 'specialtyCategories',
+            label: 'Speciality categories',
+            type: 'catalog-category-checkboxes',
+            options: serviceCategories,
+          },
           { key: 'experienceYears', label: 'Experience (years)', type: 'number', defaultValue: 2 },
           { key: 'rating', label: 'Rating (0-5)', type: 'number', defaultValue: 4.8 },
           { key: 'shiftLabel', label: 'Shift label', type: 'text', defaultValue: '10:00 AM - 7:00 PM' },
           { key: 'isOnFloor', label: 'On floor now', type: 'checkbox', defaultValue: true },
           { key: 'isIdVerified', label: 'ID verified', type: 'checkbox', defaultValue: false },
           { key: 'isSelfieVerified', label: 'Selfie verified', type: 'checkbox', defaultValue: false },
+        ],
+      };
+
+    case 'Staff catalog':
+      return {
+        title: isEdit ? 'Edit staff role / designation' : 'New staff role / designation',
+        fields: [
+          { key: 'name', label: 'Role / designation', type: 'text', required: true, placeholder: 'e.g. Senior Stylist' },
+          { key: 'displayOrder', label: 'Display order', type: 'number', defaultValue: 0 },
+          { key: 'isActive', label: 'Available to merchants', type: 'checkbox', defaultValue: true },
         ],
       };
 
@@ -1571,6 +1593,85 @@ function getFormSpec(active, editingRecord, lookups) {
           },
           { key: 'renewalDate', label: 'Renewal date label', type: 'text' },
           { key: 'savedThisMonth', label: 'Saved this month (INR)', type: 'number', defaultValue: 0 },
+        ],
+      };
+
+    case 'Offers':
+      return {
+        title: isEdit ? 'Edit offer' : 'New offer',
+        fields: [
+          { key: 'title', label: 'Offer title', type: 'text', required: true },
+          { key: 'eyebrow', label: 'Eyebrow label', type: 'text', placeholder: 'e.g. LIMITED TIME' },
+          { key: 'subtitle', label: 'Short subtitle', type: 'text' },
+          { key: 'description', label: 'Description', type: 'textarea' },
+          {
+            key: 'discountType',
+            label: 'Discount type',
+            type: 'select',
+            defaultValue: 'percentage',
+            options: [
+              { value: 'percentage', label: 'Percentage' },
+              { value: 'fixed', label: 'Fixed amount (INR)' },
+            ],
+          },
+          { key: 'discountValue', label: 'Discount value', type: 'number', required: true },
+          { key: 'promoCode', label: 'Promo code', type: 'text' },
+          { key: 'imageUrl', label: 'Image URL (optional)', type: 'text' },
+          {
+            key: 'targetScope',
+            label: 'Offer audience',
+            type: 'select',
+            defaultValue: 'global',
+            options: [
+              { value: 'global', label: 'Global · all consumers, any location' },
+              { value: 'location', label: 'Location-specific · within a radius' },
+              { value: 'consumer', label: 'Specific consumer' },
+            ],
+          },
+          {
+            key: 'location',
+            label: 'Target area or city',
+            type: 'text',
+            required: true,
+            showWhen: { key: 'targetScope', value: 'location' },
+            placeholder: 'e.g. Jaipur or C-Scheme, Jaipur',
+          },
+          {
+            key: 'targetLatitude',
+            label: 'Area center latitude',
+            type: 'number',
+            required: !isEdit || editingRecord?.targetLatitude != null,
+            showWhen: { key: 'targetScope', value: 'location' },
+            placeholder: 'e.g. 26.9124',
+          },
+          {
+            key: 'targetLongitude',
+            label: 'Area center longitude',
+            type: 'number',
+            required: !isEdit || editingRecord?.targetLongitude != null,
+            showWhen: { key: 'targetScope', value: 'location' },
+            placeholder: 'e.g. 75.7873',
+          },
+          {
+            key: 'targetRadiusKm',
+            label: 'Offer radius (km)',
+            type: 'number',
+            required: true,
+            defaultValue: 100,
+            showWhen: { key: 'targetScope', value: 'location' },
+          },
+          {
+            key: 'targetUserId',
+            label: 'Consumer',
+            type: 'select',
+            requiredWhen: { key: 'targetScope', value: 'consumer' },
+            options: [{ value: '', label: 'Choose a consumer' }, ...consumerOpts],
+            showWhen: { key: 'targetScope', values: ['location', 'consumer'] },
+          },
+          { key: 'startsAt', label: 'Starts at (optional)', type: 'datetime-local' },
+          { key: 'endsAt', label: 'Ends at (optional)', type: 'datetime-local' },
+          { key: 'priority', label: 'Display priority', type: 'number', defaultValue: 0 },
+          { key: 'isActive', label: 'Offer active', type: 'checkbox', defaultValue: true },
         ],
       };
 
@@ -1657,8 +1758,28 @@ function buildInitialValues(spec, record) {
       val = record.rawRoleDesignation;
     } else if (field.key === 'specialty' && record?.rawSpecialty !== undefined) {
       val = record.rawSpecialty;
+    } else if (field.key === 'specialtyCategories') {
+      const rawSpecialty = String(record?.rawSpecialty ?? record?.specialty ?? '');
+      const tokens = rawSpecialty.split(/[,;]/).map((item) => item.trim().toLowerCase()).filter(Boolean);
+      const storedIds = Array.isArray(record?.specialtyCategoryIds)
+        ? record.specialtyCategoryIds
+        : null;
+      val = storedIds
+        ? (field.options || [])
+            .filter((option) => storedIds.includes(option.value))
+            .map((option) => option.value)
+        : (field.options || [])
+            .filter((option) =>
+              tokens.includes(String(option.value).toLowerCase()) ||
+              tokens.includes(String(option.label).toLowerCase()),
+            )
+            .map((option) => option.value);
     } else if (field.key === 'password') {
       val = '';
+    } else if (field.key === 'targetScope' && val === undefined) {
+      val = record?.location ? 'location' : record?.targetUserId ? 'consumer' : 'global';
+    } else if (['startsAt', 'endsAt'].includes(field.key) && typeof val === 'string') {
+      val = val.replace(' ', 'T').slice(0, 16);
     }
     if (val === undefined || val === null) {
       if (field.type === 'checkbox') {
@@ -1677,15 +1798,54 @@ function buildInitialValues(spec, record) {
 export function RecordFormDrawer({ active, editingRecord, lookups, busy, error, onClose, onSubmit }) {
   const spec = getFormSpec(active, editingRecord, lookups);
   const [values, setValues] = useState(() => buildInitialValues(spec, editingRecord));
+  const [specialtyCategoriesTouched, setSpecialtyCategoriesTouched] = useState(false);
 
   useEffect(() => {
     setValues(buildInitialValues(getFormSpec(active, editingRecord, lookups), editingRecord));
+    setSpecialtyCategoriesTouched(false);
   }, [active, editingRecord]);
 
   if (!spec) return null;
 
   const setField = (key, val) => {
-    setValues((prev) => ({ ...prev, [key]: val }));
+    if (key === 'specialtyCategories') setSpecialtyCategoriesTouched(true);
+    setValues((prev) => ({
+      ...prev,
+      [key]: val,
+      ...(key === 'masterCategoryId'
+        ? { masterSubcategoryId: '', masterServiceId: '' }
+        : {}),
+      ...(key === 'masterSubcategoryId' ? { masterServiceId: '' } : {}),
+    }));
+  };
+
+  const catalogRows = lookups.masterCatalog || [];
+  const catalogOptions = (field) => {
+    let rows = catalogRows;
+    if (field.type === 'catalog-subcategory') {
+      rows = rows.filter((row) => row.categoryId === values.masterCategoryId);
+      const unique = new Map(rows.map((row) => [row.subcategoryId, row.subcategoryName]));
+      return [
+        { value: '', label: 'Choose a sub-category' },
+        ...[...unique].map(([value, label]) => ({ value, label })),
+      ];
+    }
+    if (field.type === 'catalog-service') {
+      rows = rows.filter(
+        (row) =>
+          row.categoryId === values.masterCategoryId &&
+          row.subcategoryId === values.masterSubcategoryId,
+      );
+      return [
+        { value: '', label: 'Choose a service' },
+        ...rows.map((row) => ({ value: row.id, label: row.serviceName || row.name })),
+      ];
+    }
+    const unique = new Map(rows.map((row) => [row.categoryId, row.categoryName]));
+    return [
+      { value: '', label: 'Choose a category' },
+      ...[...unique].map(([value, label]) => ({ value, label })),
+    ];
   };
 
   const handleSubmit = (event) => {
@@ -1707,6 +1867,44 @@ export function RecordFormDrawer({ active, editingRecord, lookups, busy, error, 
         .map((s) => s.trim())
         .filter(Boolean);
       delete payload.perksText;
+    }
+    if (active === 'Services') {
+      delete payload.masterCategoryId;
+      delete payload.masterSubcategoryId;
+    }
+    if (active === 'Staff') {
+      const specialtyField = spec.fields.find((field) => field.key === 'specialtyCategories');
+      const categoryOptions = specialtyField?.options || [];
+      if (specialtyCategoriesTouched) {
+        const selectedIds = Array.isArray(payload.specialtyCategories) ? payload.specialtyCategories : [];
+        payload.specialtyCategoryIds = selectedIds;
+        payload.specialty = categoryOptions
+          .filter((option) => selectedIds.includes(option.value))
+          .map((option) => option.label)
+          .join(', ');
+      } else {
+        payload.specialty = editingRecord?.rawSpecialty ?? editingRecord?.specialty ?? '';
+        if (values.specialtyCategories?.length) {
+          payload.specialtyCategoryIds = values.specialtyCategories;
+        } else if (editingRecord?.specialtyCategoryIds?.length) {
+          payload.specialtyCategoryIds = editingRecord.specialtyCategoryIds;
+        } else {
+          delete payload.specialtyCategoryIds;
+        }
+      }
+      delete payload.specialtyCategories;
+    }
+    if (active === 'Offers' && payload.targetScope === 'global') {
+      payload.location = '';
+      payload.targetLatitude = null;
+      payload.targetLongitude = null;
+      payload.targetRadiusKm = 100;
+      payload.targetUserId = '';
+    } else if (active === 'Offers' && payload.targetScope === 'consumer') {
+      payload.location = '';
+      payload.targetLatitude = null;
+      payload.targetLongitude = null;
+      payload.targetRadiusKm = 100;
     }
     if (active === 'Bookings' && editingRecord?.id) {
       payload.bookingId = editingRecord.id;
@@ -1738,50 +1936,100 @@ export function RecordFormDrawer({ active, editingRecord, lookups, busy, error, 
               </div>
             )}
 
-            {spec.fields.map((field) => (
-              <label
-                key={field.key}
-                className={field.type === 'checkbox' ? 'form-checkbox-row' : 'form-field-group'}
-              >
-                <span>{field.label}</span>
-                {field.type === 'select' ? (
-                  <select
-                    value={values[field.key] ?? ''}
-                    required={field.required}
-                    onChange={(e) => setField(field.key, e.target.value)}
-                  >
-                    {(field.options || []).map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : field.type === 'textarea' ? (
-                  <textarea
-                    rows={3}
-                    value={values[field.key] ?? ''}
-                    required={field.required}
-                    placeholder={field.placeholder || ''}
-                    onChange={(e) => setField(field.key, e.target.value)}
-                  />
-                ) : field.type === 'checkbox' ? (
-                  <input
-                    type="checkbox"
-                    checked={Boolean(values[field.key])}
-                    onChange={(e) => setField(field.key, e.target.checked)}
-                  />
-                ) : (
-                  <input
-                    type={field.type}
-                    step={field.type === 'number' ? 'any' : undefined}
-                    value={values[field.key] ?? ''}
-                    required={field.required}
-                    placeholder={field.placeholder || ''}
-                    onChange={(e) => setField(field.key, e.target.value)}
-                  />
-                )}
-              </label>
-            ))}
+            {spec.fields
+              .filter((field) =>
+                !field.showWhen ||
+                (field.showWhen.values
+                  ? field.showWhen.values.includes(values[field.showWhen.key])
+                  : values[field.showWhen.key] === field.showWhen.value),
+              )
+              .map((field) => field.type === 'catalog-category-checkboxes' ? (
+                <fieldset className="form-category-checkboxes" key={field.key}>
+                  <legend>{field.label}</legend>
+                  {field.options?.length ? (
+                    <div className="form-category-checkbox-grid">
+                      {field.options.map((option) => (
+                        <label key={option.value} className="form-category-checkbox">
+                          <input
+                            type="checkbox"
+                            checked={(values[field.key] || []).includes(option.value)}
+                            onChange={(event) => {
+                              const current = values[field.key] || [];
+                              const next = event.target.checked
+                                ? [...current, option.value]
+                                : current.filter((value) => value !== option.value);
+                              setField(field.key, next);
+                            }}
+                          />
+                          <span>{option.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="form-category-empty">Service catalog categories are unavailable.</p>
+                  )}
+                  {editingRecord?.rawSpecialty && !specialtyCategoriesTouched && !(values[field.key] || []).length && (
+                    <p className="form-category-legacy">
+                      Current specialty: {editingRecord.rawSpecialty}. Choose categories to replace it.
+                    </p>
+                  )}
+                </fieldset>
+              ) : (
+                <label
+                  key={field.key}
+                  className={field.type === 'checkbox' ? 'form-checkbox-row' : 'form-field-group'}
+                >
+                  <span>{field.label}</span>
+                  {field.type === 'select' || field.type.startsWith('catalog-') ? (
+                    <select
+                      value={values[field.key] ?? ''}
+                      disabled={
+                        (field.type === 'catalog-subcategory' && !values.masterCategoryId) ||
+                        (field.type === 'catalog-service' &&
+                          (!values.masterCategoryId || !values.masterSubcategoryId))
+                      }
+                      required={
+                        field.required ||
+                        (field.requiredWhen &&
+                          values[field.requiredWhen.key] === field.requiredWhen.value)
+                      }
+                      onChange={(e) => setField(field.key, e.target.value)}
+                    >
+                      {(field.type.startsWith('catalog-')
+                        ? catalogOptions(field)
+                        : field.options || []
+                      ).map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : field.type === 'textarea' ? (
+                    <textarea
+                      rows={3}
+                      value={values[field.key] ?? ''}
+                      required={field.required}
+                      placeholder={field.placeholder || ''}
+                      onChange={(e) => setField(field.key, e.target.value)}
+                    />
+                  ) : field.type === 'checkbox' ? (
+                    <input
+                      type="checkbox"
+                      checked={Boolean(values[field.key])}
+                      onChange={(e) => setField(field.key, e.target.checked)}
+                    />
+                  ) : (
+                    <input
+                      type={field.type}
+                      step={field.type === 'number' ? 'any' : undefined}
+                      value={values[field.key] ?? ''}
+                      required={field.required}
+                      placeholder={field.placeholder || ''}
+                      onChange={(e) => setField(field.key, e.target.value)}
+                    />
+                  )}
+                </label>
+              ))}
           </div>
 
           <div className="drawer-footer">

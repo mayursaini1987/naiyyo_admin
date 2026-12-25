@@ -5,6 +5,7 @@ import {
   getAdminMemberships,
   getAdminMerchants,
   getAdminNotifications,
+  getAdminOffers,
   getAdminOtpActivity,
   getAdminOverview,
   getAdminPayouts,
@@ -13,6 +14,7 @@ import {
   getAdminServices,
   getMasterServiceCatalog,
   getAdminStaff,
+  getAdminStaffCatalog,
   getAdminStudios,
   getAdminVerifications,
 } from './api.js';
@@ -36,12 +38,14 @@ export const navSections = [
       ['Services', 'scissors'],
       ['Master catalog', 'scissors'],
       ['Staff', 'users'],
+      ['Staff catalog', 'badge'],
     ],
   },
   {
     label: 'BILLING & PLANS',
     items: [
       ['Payouts', 'wallet'],
+      ['Offers', 'badge'],
       ['Memberships', 'badge'],
       ['Plans', 'badge'],
     ],
@@ -66,7 +70,9 @@ export const resourceLoaders = [
   ['services', (token) => getAdminServices(token)],
   ['masterCatalog', () => getMasterServiceCatalog()],
   ['staff', (token) => getAdminStaff(token)],
+  ['staffCatalog', (token) => getAdminStaffCatalog(token)],
   ['payouts', (token) => getAdminPayouts(token)],
+  ['offers', (token) => getAdminOffers(token)],
   ['memberships', (token) => getAdminMemberships(token)],
   ['plans', (token) => getAdminPlans(token)],
   ['media', (token) => getAdminMedia(token)],
@@ -175,6 +181,7 @@ export const pageData = {
       ['name', 'SERVICE'],
       ['studio', 'SALON'],
       ['category', 'CATEGORY'],
+      ['subcategoryName', 'SUBCATEGORY'],
       ['duration', 'DURATION'],
       ['price', 'PRICE'],
       ['status', 'STATUS'],
@@ -197,6 +204,18 @@ export const pageData = {
       ['verified', 'IDENTITY'],
     ],
   },
+  'Staff catalog': {
+    description: 'Approved role and designation options used when merchants add staff members.',
+    endpoint: 'GET|POST|DELETE /admin/staff-catalog',
+    source: 'staffCatalog',
+    createLabel: 'New role / designation',
+    filterOptions: ['All', 'Active', 'Inactive'],
+    columns: [
+      ['name', 'ROLE / DESIGNATION'],
+      ['displayOrder', 'ORDER'],
+      ['status', 'STATUS'],
+    ],
+  },
   Payouts: {
     description: 'Merchant withdrawal requests and settlement status tracking.',
     endpoint: 'GET|POST /admin/payouts',
@@ -209,6 +228,22 @@ export const pageData = {
       ['amount', 'AMOUNT'],
       ['bankAccountMask', 'BANK'],
       ['dateLabel', 'DATE'],
+      ['status', 'STATUS'],
+    ],
+  },
+  Offers: {
+    description: 'Create global, area-specific, or individual customer promotions.',
+    endpoint: 'GET|POST|PUT|PATCH|DELETE /admin/offers',
+    source: 'offers',
+    createLabel: 'New offer',
+    filterOptions: ['All', 'Active', 'Inactive'],
+    columns: [
+      ['title', 'OFFER'],
+      ['discountLabel', 'DISCOUNT'],
+      ['promoCode', 'PROMO CODE'],
+      ['targetScopeLabel', 'AUDIENCE'],
+      ['locationLabel', 'TARGET AREA'],
+      ['endsAt', 'ENDS'],
       ['status', 'STATUS'],
     ],
   },
@@ -399,6 +434,14 @@ export function normalizeRecords(data) {
     verified: row.isIdVerified && row.isSelfieVerified ? 'ID + selfie verified' : 'Incomplete',
   }));
 
+  const staffCatalog = asRows(data.staffCatalog).map((row) => ({
+    ...row,
+    name: row.name || row.roleDesignation || '—',
+    displayOrder: row.displayOrder ?? 0,
+    rawStatus: row.isActive === false ? 'inactive' : 'active',
+    status: row.isActive === false ? 'Inactive' : 'Active',
+  }));
+
   const payouts = asRows(data.payouts).map((row) => ({
     ...row,
     name: row.merchantName || 'Merchant',
@@ -420,6 +463,32 @@ export function normalizeRecords(data) {
     savedThisMonth: row.savedThisMonth ?? 0,
     rawStatus: row.status || 'active',
     status: titleCase(row.status || 'active'),
+  }));
+
+  const offers = asRows(data.offers).map((row) => ({
+    ...row,
+    name: row.title || 'Offer',
+    title: row.title || 'Untitled offer',
+    discountLabel:
+      row.discountLabel ||
+      (row.discountType === 'percentage'
+        ? `${Number(row.discountValue || 0)}% OFF`
+        : `₹${Number(row.discountValue || 0).toLocaleString('en-IN')} OFF`),
+    promoCode: row.promoCode || '—',
+    targetScope: row.targetScope || (row.location ? 'location' : row.targetUserId ? 'consumer' : 'global'),
+    targetScopeLabel:
+      (row.targetScope || (row.location ? 'location' : row.targetUserId ? 'consumer' : 'global')) === 'global'
+        ? 'Global · all consumers'
+        : (row.targetScope || (row.location ? 'location' : row.targetUserId ? 'consumer' : 'global')) === 'consumer'
+          ? 'Specific consumer'
+          : 'Location-specific',
+    locationLabel:
+      row.location ||
+      ((row.targetScope || (row.location ? 'location' : row.targetUserId ? 'consumer' : 'global')) === 'location'
+        ? 'Location not set'
+        : 'Any location'),
+    rawStatus: row.isActive ? 'active' : 'inactive',
+    status: row.isActive ? 'Active' : 'Inactive',
   }));
 
   const plans = asRows(data.plans).map((row) => ({
@@ -467,7 +536,9 @@ export function normalizeRecords(data) {
     Services: services,
     'Master catalog': masterCatalog,
     Staff: staff,
+    'Staff catalog': staffCatalog,
     Payouts: payouts,
+    Offers: offers,
     Memberships: memberships,
     Plans: plans,
     'Studio media': media,

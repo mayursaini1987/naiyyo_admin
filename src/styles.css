@@ -3171,6 +3171,57 @@ tbody tr:last-child td {
   accent-color: #4f642c;
 }
 
+.form-category-checkboxes {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 10px 10px;
+  border: 1px solid #e2e5dd;
+  border-radius: 7px;
+  color: #596052;
+  background: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.form-category-checkboxes legend {
+  padding: 0 4px;
+}
+
+.form-category-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.form-category-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  color: #30362c;
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.form-category-checkbox input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #4f642c;
+}
+
+.form-category-checkbox span {
+  overflow-wrap: anywhere;
+}
+
+.form-category-empty,
+.form-category-legacy {
+  margin: 7px 0 0;
+  color: #777d70;
+  font-size: 10px;
+  font-weight: 400;
+}
+
 /* Temporary Registration OTP Viewer styles */
 .nav-temp-tag {
   margin-left: auto;

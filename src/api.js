@@ -226,6 +226,8 @@ export async function getMasterServiceCatalog() {
     (category.subcategories || []).flatMap((subcategory) =>
       (subcategory.services || []).map((service) => ({
         ...service,
+        categoryId: category.id,
+        subcategoryId: subcategory.id,
         serviceName: service.name,
         categoryName: category.name,
         subcategoryName: subcategory.name,
@@ -276,6 +278,18 @@ export function verifyAdminStaff(token, body) {
 
 export function deleteAdminStaff(token, id) {
   return requestApi('admin/staff', { method: 'DELETE', token, params: { id } });
+}
+
+export function getAdminStaffCatalog(token) {
+  return requestApi('admin/staff-catalog', { token, params: { limit: 500 } });
+}
+
+export function saveAdminStaffCatalogItem(token, body) {
+  return requestApi('admin/staff-catalog', { method: 'POST', token, body });
+}
+
+export function deleteAdminStaffCatalogItem(token, id) {
+  return requestApi('admin/staff-catalog', { method: 'DELETE', token, params: { id } });
 }
 
 export function getAdminNotifications(token, params = {}) {
@@ -340,6 +354,18 @@ export function saveAdminPlan(token, body) {
 
 export function deleteAdminPlan(token, id) {
   return requestApi('admin/plans', { method: 'DELETE', token, params: { id } });
+}
+
+export function getAdminOffers(token, params = {}) {
+  return requestApi('admin/offers', { token, params: { limit: 200, ...params } });
+}
+
+export function saveAdminOffer(token, body) {
+  return requestApi('admin/offers', { method: 'POST', token, body });
+}
+
+export function deleteAdminOffer(token, id) {
+  return requestApi('admin/offers', { method: 'DELETE', token, params: { id } });
 }
 
 export function getAdminMedia(token, params = {}) {

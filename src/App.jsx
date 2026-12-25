@@ -7,9 +7,11 @@ import {
   deleteAdminMembership,
   deleteAdminMerchant,
   deleteAdminNotification,
+  deleteAdminOffer,
   deleteAdminPlan,
   deleteAdminService,
   deleteAdminStaff,
+  deleteAdminStaffCatalogItem,
   deleteAdminStudio,
   getAdminOverview,
   getHealth,
@@ -22,9 +24,11 @@ import {
   saveAdminMedia,
   saveAdminMembership,
   saveAdminMerchant,
+  saveAdminOffer,
   saveAdminPlan,
   saveAdminService,
   saveAdminStaff,
+  saveAdminStaffCatalogItem,
   saveAdminStudio,
   sendAdminNotification,
   toggleAdminService,
@@ -60,7 +64,9 @@ const emptyData = {
   services: [],
   masterCatalog: [],
   staff: [],
+  staffCatalog: [],
   payouts: [],
+  offers: [],
   memberships: [],
   plans: [],
   media: [],
@@ -322,7 +328,15 @@ function App() {
     const data = active === 'Overview' ? records.Bookings : rows;
     if (!data.length) return notify('There are no live records to export.');
     const keys = Object.keys(data[0]).filter(
-      (k) => !['rawStatus', 'rawMediaRole', 'rawRole', 'rawRoleDesignation', 'rawSpecialty'].includes(k),
+      (k) =>
+        ![
+          'rawStatus',
+          'rawMediaRole',
+          'rawRole',
+          'rawRoleDesignation',
+          'rawSpecialty',
+          'specialtyCategoryIds',
+        ].includes(k),
     );
     const csv = [
       keys.join(','),
@@ -438,7 +452,9 @@ function App() {
         else if (targetPage === 'Merchants') await deleteAdminMerchant(session.token, record.id);
         else if (targetPage === 'Services') await deleteAdminService(session.token, record.id);
         else if (targetPage === 'Staff') await deleteAdminStaff(session.token, record.id);
+        else if (targetPage === 'Staff catalog') await deleteAdminStaffCatalogItem(session.token, record.id);
         else if (targetPage === 'Memberships') await deleteAdminMembership(session.token, record.id);
+        else if (targetPage === 'Offers') await deleteAdminOffer(session.token, record.id);
         else if (targetPage === 'Plans') await deleteAdminPlan(session.token, record.id);
         else if (targetPage === 'Studio media') await deleteAdminMedia(session.token, record.id);
         else if (targetPage === 'Notifications') await deleteAdminNotification(session.token, record.id);
@@ -468,7 +484,9 @@ function App() {
       else if (targetPage === 'Bookings') await performAdminBookingAction(session.token, payload);
       else if (targetPage === 'Services') await saveAdminService(session.token, payload);
       else if (targetPage === 'Staff') await saveAdminStaff(session.token, payload);
+      else if (targetPage === 'Staff catalog') await saveAdminStaffCatalogItem(session.token, payload);
       else if (targetPage === 'Payouts') await updateAdminPayoutStatus(session.token, payload);
+      else if (targetPage === 'Offers') await saveAdminOffer(session.token, payload);
       else if (targetPage === 'Memberships') await saveAdminMembership(session.token, payload);
       else if (targetPage === 'Plans') await saveAdminPlan(session.token, payload);
       else if (targetPage === 'Studio media') await saveAdminMedia(session.token, payload);
@@ -602,7 +620,7 @@ function App() {
             <div className="help-orb">i</div>
             <strong>Full Admin API Active</strong>
             <p>
-              Connected to <code>/admin/*</code> endpoints with full CRUD, KYC review, payouts, and notifications.
+              Connected to <code>/admin/*</code> endpoints with full CRUD, KYC review, payouts, offers, and notifications.
             </p>
             <button onClick={() => openPage('Verification')}>
               Open KYC queue <Icon name="arrow" />
@@ -770,6 +788,8 @@ function App() {
             merchants: apiData.merchants || [],
             consumers: apiData.consumers || [],
             plans: apiData.plans || [],
+            masterCatalog: apiData.masterCatalog || [],
+            staffCatalog: apiData.staffCatalog || [],
           }}
           busy={actionBusy}
           error={formError}
