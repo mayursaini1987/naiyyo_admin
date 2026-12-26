@@ -1,4 +1,5 @@
 import {
+  getAdminBlockedSlots,
   getAdminBookings,
   getAdminConsumers,
   getAdminMedia,
@@ -26,6 +27,7 @@ export const navSections = [
       ['Overview', 'grid'],
       ['Registration OTPs', 'key'],
       ['Bookings', 'calendar'],
+      ['Blocked slots', 'calendar'],
       ['Studios', 'store'],
       ['Verification', 'shield'],
     ],
@@ -63,6 +65,7 @@ export const navSections = [
 export const resourceLoaders = [
   ['overview', (token, period) => getAdminOverview(token, period)],
   ['bookings', (token) => getAdminBookings(token)],
+  ['blockedSlots', (token) => getAdminBlockedSlots(token)],
   ['studios', (token) => getAdminStudios(token)],
   ['verification', (token) => getAdminVerifications(token)],
   ['consumers', (token) => getAdminConsumers(token)],
@@ -97,18 +100,33 @@ export const pageData = {
       ['status', 'STATUS'],
     ],
   },
+  'Blocked slots': {
+    description: 'Manually block full days or individual time slots for a studio or stylist.',
+    endpoint: 'GET|POST|DELETE /admin/blocked-slots',
+    source: 'blockedSlots',
+    createLabel: 'Block slot',
+    filterOptions: ['All', 'Full day', 'Specific slot'],
+    columns: [
+      ['studioName', 'SALON'],
+      ['staffName', 'STYLIST'],
+      ['blockedDate', 'DATE'],
+      ['scopeLabel', 'SLOT'],
+      ['reason', 'REASON'],
+    ],
+  },
   Studios: {
     description: 'Registered salons, chair capacity, booking availability, and verification status.',
     endpoint: 'GET|POST|DELETE /admin/studios',
     source: 'studios',
     createLabel: 'New studio',
-    filterOptions: ['All', 'Verified', 'Unverified', 'Accepting', 'Paused'],
+    filterOptions: ['All', 'Verified', 'Unverified', 'Accepting', 'Paused', 'Online', 'Offline'],
     columns: [
       ['name', 'STUDIO'],
       ['merchantName', 'MERCHANT'],
       ['city', 'CITY'],
       ['chairsLabel', 'CHAIRS'],
       ['servicesCount', 'SERVICES'],
+      ['onlineState', 'ONLINE'],
       ['bookingState', 'AVAILABILITY'],
       ['status', 'VERIFICATION'],
     ],
@@ -205,15 +223,15 @@ export const pageData = {
     ],
   },
   'Staff catalog': {
-    description: 'Approved role and designation options used when merchants add staff members.',
+    description: 'Staff designations and departments available to merchants.',
     endpoint: 'GET|POST|DELETE /admin/staff-catalog',
     source: 'staffCatalog',
-    createLabel: 'New role / designation',
-    filterOptions: ['All', 'Active', 'Inactive'],
+    createLabel: 'New staff designation',
+    filterOptions: ['All'],
     columns: [
-      ['name', 'ROLE / DESIGNATION'],
-      ['displayOrder', 'ORDER'],
-      ['status', 'STATUS'],
+      ['internal_id', 'INTERNAL ID'],
+      ['designation', 'DESIGNATION'],
+      ['department', 'DEPARTMENT'],
     ],
   },
   Payouts: {
@@ -361,6 +379,7 @@ export function normalizeRecords(data) {
     merchantName: row.merchantName || 'Unassigned',
     city: row.city || '—',
     chairsLabel: Number(row.totalChairs || 1) + ' chairs',
+    onlineState: (row.isOnline ?? row.isAcceptingBookings) ? 'Online' : 'Offline',
     bookingState: row.isAcceptingBookings ? 'Accepting' : 'Paused',
     rawStatus: row.verificationStatus || (row.isVerified ? 'verified' : 'draft'),
     status: row.isVerified ? 'Verified' : titleCase(row.verificationStatus || 'Unverified'),
@@ -434,13 +453,19 @@ export function normalizeRecords(data) {
     verified: row.isIdVerified && row.isSelfieVerified ? 'ID + selfie verified' : 'Incomplete',
   }));
 
-  const staffCatalog = asRows(data.staffCatalog).map((row) => ({
-    ...row,
-    name: row.name || row.roleDesignation || '—',
-    displayOrder: row.displayOrder ?? 0,
-    rawStatus: row.isActive === false ? 'inactive' : 'active',
-    status: row.isActive === false ? 'Inactive' : 'Active',
-  }));
+  const staffCatalog = asRows(data.staffCatalog).map((row) => {
+    const designation = row.designation || row.roleDesignation || row.name || '—';
+    const internalId = row.internal_id ?? row.internalId;
+    return {
+      ...row,
+      id: row.id ?? internalId,
+      internal_id: internalId,
+      designation,
+      department: row.department || '—',
+      name: designation,
+      roleDesignation: designation,
+    };
+  });
 
   const payouts = asRows(data.payouts).map((row) => ({
     ...row,
@@ -527,8 +552,19 @@ export function normalizeRecords(data) {
     status: titleCase(row.status || 'active'),
   }));
 
+  const blockedSlots = asRows(data.blockedSlots).map((row) => ({
+    ...row,
+    name: `${row.studioName || 'Studio'} · ${row.blockedDate || ''}`,
+    studioName: row.studioName || '—',
+    staffName: row.staffName || 'Entire studio',
+    scopeLabel: row.timeSlot || 'Full day',
+    reason: row.reason || 'Blocked',
+    status: row.timeSlot ? 'Specific slot' : 'Full day',
+  }));
+
   return {
     Bookings: bookings,
+    'Blocked slots': blockedSlots,
     Studios: studios,
     Verification: verification,
     Consumers: consumers,

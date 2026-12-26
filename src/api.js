@@ -216,6 +216,18 @@ export function deleteAdminBooking(token, id) {
   return requestApi('admin/bookings', { method: 'DELETE', token, params: { id } });
 }
 
+export function getAdminBlockedSlots(token, params = {}) {
+  return requestApi('admin/blocked-slots', { token, params: { limit: 200, ...params } });
+}
+
+export function saveAdminBlockedSlot(token, body) {
+  return requestApi('admin/blocked-slots', { method: 'POST', token, body });
+}
+
+export function deleteAdminBlockedSlot(token, id) {
+  return requestApi('admin/blocked-slots', { method: 'DELETE', token, params: { id } });
+}
+
 export function getAdminServices(token, params = {}) {
   return requestApi('admin/services', { token, params: { limit: 200, ...params } });
 }

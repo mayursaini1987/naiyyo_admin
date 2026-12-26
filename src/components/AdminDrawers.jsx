@@ -1387,6 +1387,26 @@ function getFormSpec(active, editingRecord, lookups) {
   const isEdit = Boolean(editingRecord?.id);
 
   switch (active) {
+    case 'Blocked slots': {
+      const staffOpts = [
+        { value: '', label: 'Entire studio (all stylists)' },
+        ...(lookups.staff || []).map((st) => ({
+          value: st.id,
+          label: `${st.name}${st.studioName ? ' — ' + st.studioName : ''}`,
+        })),
+      ];
+      return {
+        title: isEdit ? 'Edit blocked slot' : 'Block slot',
+        fields: [
+          { key: 'studioId', label: 'Studio', type: 'select', required: true, options: [{ value: '', label: 'Choose a studio' }, ...studiosOpts] },
+          { key: 'staffId', label: 'Stylist (optional)', type: 'select', options: staffOpts, defaultValue: '' },
+          { key: 'blockedDate', label: 'Date', type: 'date', required: true },
+          { key: 'timeSlot', label: 'Time slot (leave blank for full day)', type: 'text', placeholder: 'e.g. 2:00 PM' },
+          { key: 'reason', label: 'Reason', type: 'text', placeholder: 'Holiday, maintenance, stylist leave…' },
+        ],
+      };
+    }
+
     case 'Consumers':
       return {
         title: isEdit ? 'Edit consumer' : 'New consumer',
@@ -1543,11 +1563,11 @@ function getFormSpec(active, editingRecord, lookups) {
 
     case 'Staff catalog':
       return {
-        title: isEdit ? 'Edit staff role / designation' : 'New staff role / designation',
+        title: isEdit ? 'Edit staff designation' : 'New staff designation',
         fields: [
-          { key: 'name', label: 'Role / designation', type: 'text', required: true, placeholder: 'e.g. Senior Stylist' },
-          { key: 'displayOrder', label: 'Display order', type: 'number', defaultValue: 0 },
-          { key: 'isActive', label: 'Available to merchants', type: 'checkbox', defaultValue: true },
+          { key: 'internal_id', label: 'Internal ID', type: 'text', required: true, placeholder: 'e.g. SAL-018' },
+          { key: 'designation', label: 'Designation', type: 'text', required: true, placeholder: 'e.g. Senior Stylist' },
+          { key: 'department', label: 'Department', type: 'text', required: true, placeholder: 'e.g. Hair Care' },
         ],
       };
 

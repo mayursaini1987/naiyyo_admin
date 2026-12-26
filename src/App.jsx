@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_BASE_URL,
+  deleteAdminBlockedSlot,
   deleteAdminBooking,
   deleteAdminConsumer,
   deleteAdminMedia,
@@ -20,6 +21,7 @@ import {
   markAllAdminNotificationsRead,
   markAdminNotificationRead,
   performAdminBookingAction,
+  saveAdminBlockedSlot,
   saveAdminConsumer,
   saveAdminMedia,
   saveAdminMembership,
@@ -57,6 +59,7 @@ const LEGACY_MERCHANT_SESSION_KEY = 'naiyo-merchant-session';
 const emptyData = {
   overview: null,
   bookings: [],
+  blockedSlots: [],
   studios: [],
   verification: [],
   consumers: [],
@@ -129,6 +132,8 @@ function matchesPageFilter(active, row, filter) {
     if (target === 'unverified') return !row.isVerified;
     if (target === 'accepting') return Boolean(row.isAcceptingBookings);
     if (target === 'paused') return !row.isAcceptingBookings;
+    if (target === 'online') return Boolean(row.isOnline ?? row.isAcceptingBookings);
+    if (target === 'offline') return !(row.isOnline ?? row.isAcceptingBookings);
   }
   if (active === 'Staff') {
     const floor = String(row.floor || '').toLowerCase();
@@ -447,6 +452,7 @@ function App() {
       } else if (actionType === 'delete') {
         keepSelected = false;
         if (targetPage === 'Bookings') await deleteAdminBooking(session.token, record.id);
+        else if (targetPage === 'Blocked slots') await deleteAdminBlockedSlot(session.token, record.id);
         else if (targetPage === 'Studios') await deleteAdminStudio(session.token, record.id);
         else if (targetPage === 'Consumers') await deleteAdminConsumer(session.token, record.id);
         else if (targetPage === 'Merchants') await deleteAdminMerchant(session.token, record.id);
@@ -482,6 +488,7 @@ function App() {
       else if (targetPage === 'Merchants') await saveAdminMerchant(session.token, payload);
       else if (targetPage === 'Studios') await saveAdminStudio(session.token, payload);
       else if (targetPage === 'Bookings') await performAdminBookingAction(session.token, payload);
+      else if (targetPage === 'Blocked slots') await saveAdminBlockedSlot(session.token, payload);
       else if (targetPage === 'Services') await saveAdminService(session.token, payload);
       else if (targetPage === 'Staff') await saveAdminStaff(session.token, payload);
       else if (targetPage === 'Staff catalog') await saveAdminStaffCatalogItem(session.token, payload);
