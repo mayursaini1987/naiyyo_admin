@@ -1141,7 +1141,20 @@ export function DetailDrawer({
                     </div>
                   )}
 
-                  {record.rawStatus !== 'completed' && record.rawStatus !== 'cancelled' && (
+                  {record.rawStatus === 'upcoming' && !record.isQrScanned && !record.qrScannedAt && (
+                    <div className="inline-action-box">
+                      <button
+                        type="button"
+                        className="button button-danger small-btn"
+                        disabled={busy}
+                        onClick={() => onAction('booking-no-show', record, { reason })}
+                      >
+                        Mark No-Show (no QR scan)
+                      </button>
+                    </div>
+                  )}
+
+                  {record.rawStatus !== 'completed' && record.rawStatus !== 'cancelled' && record.rawStatus !== 'no_show' && (
                     <div className="inline-action-box">
                       <input
                         value={reason}

@@ -383,6 +383,13 @@ function App() {
       } else if (actionType === 'booking-end') {
         await performAdminBookingAction(session.token, { bookingId: record.id, action: 'end' });
         notify('Booking marked completed.');
+      } else if (actionType === 'booking-no-show') {
+        await performAdminBookingAction(session.token, {
+          bookingId: record.id,
+          action: 'no-show',
+          reason: extra.reason || '',
+        });
+        notify('Booking marked as No-Show.');
       } else if (actionType === 'booking-reschedule') {
         await performAdminBookingAction(session.token, {
           bookingId: record.id,

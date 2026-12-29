@@ -89,13 +89,14 @@ export const pageData = {
     description: 'Platform-wide appointments and walk-in sessions with admin lifecycle controls.',
     endpoint: 'GET|POST|DELETE /admin/bookings',
     source: 'bookings',
-    filterOptions: ['All', 'Upcoming', 'Live', 'Completed', 'Cancelled'],
+    filterOptions: ['All', 'Upcoming', 'Live', 'Completed', 'Cancelled', 'No-Show'],
     columns: [
       ['code', 'BOOKING'],
       ['customer', 'CONSUMER'],
       ['studio', 'SALON'],
       ['service', 'SERVICE'],
       ['time', 'APPOINTMENT'],
+      ['attendance', 'CHAIR PASS QR'],
       ['amount', 'VALUE'],
       ['status', 'STATUS'],
     ],
@@ -370,7 +371,12 @@ export function normalizeRecords(data) {
     time: row.timeLabel || row.dateTimeLabel || row.timeSlot || row.dateLabel || '—',
     amount: row.totalAmount ?? row.price ?? 0,
     rawStatus: row.status || 'upcoming',
-    status: titleCase(row.status || 'unknown'),
+    status: row.status === 'no_show' ? 'No-Show' : titleCase(row.status || 'unknown'),
+    attendance: row.status === 'no_show'
+      ? 'No-Show'
+      : (row.isQrScanned || row.qrScannedAt || ['live', 'completed'].includes(row.status)
+        ? 'Checked In'
+        : (row.status === 'cancelled' ? 'Cancelled' : 'Awaiting Scan')),
     payment: row.isPrepaid ? 'Prepaid' : 'Pay at studio',
   }));
 
